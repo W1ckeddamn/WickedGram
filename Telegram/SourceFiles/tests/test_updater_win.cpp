@@ -26,6 +26,29 @@ void Check(bool condition, const char *name) {
 	}
 }
 
+bool DisableDebugPrivilege() {
+	auto raw = HANDLE(nullptr);
+	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &raw)) {
+		return false;
+	}
+	const auto token = Handle(raw, &CloseHandle);
+	auto privileges = TOKEN_PRIVILEGES();
+	privileges.PrivilegeCount = 1;
+	if (!LookupPrivilegeValueW(
+			nullptr,
+			L"SeDebugPrivilege",
+			&privileges.Privileges[0].Luid)) {
+		return false;
+	}
+	privileges.Privileges[0].Attributes = 0;
+	SetLastError(ERROR_SUCCESS);
+	const auto adjusted = AdjustTokenPrivileges(
+		token.get(), FALSE, &privileges, 0, nullptr, nullptr);
+	const auto error = GetLastError();
+	return adjusted != FALSE
+		&& (error == ERROR_SUCCESS || error == ERROR_NOT_ALL_ASSIGNED);
+}
+
 ULONGLONG CreationTime(HANDLE process) {
 	auto created = FILETIME();
 	auto exited = FILETIME();
@@ -152,6 +175,12 @@ void TestProcess(const wchar_t *executable, bool force, bool denyTermination) {
 					DACL_SECURITY_INFORMATION,
 					descriptor) != FALSE,
 				"deny termination of test child");
+			const auto probe = Handle(
+				OpenProcess(PROCESS_TERMINATE, FALSE, information.dwProcessId),
+				&CloseHandle);
+			const auto error = GetLastError();
+			Check(!probe && error == ERROR_ACCESS_DENIED,
+				"fixture denies a new termination handle");
 		}
 	}
 	if (!force) {
@@ -212,6 +241,10 @@ int wmain(int argc, wchar_t *argv[]) {
 		}
 		Sleep(250);
 		return 37;
+	}
+	if (!DisableDebugPrivilege()) {
+		Check(false, "disable debug privilege for process permissions test");
+		return 1;
 	}
 	TestArguments();
 	TestErrors();

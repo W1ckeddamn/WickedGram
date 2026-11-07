@@ -195,7 +195,7 @@ jobs:
         run: |
           echo "WICKEDGRAM_BUILD_COUNTER=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))" >> "$GITHUB_ENV"
 
-      - name: Configure CMake and Build
+      - name: Configure CMake
         run: |
           cd %TBUILD%\%REPO_NAME%\Telegram
           
@@ -213,7 +213,9 @@ jobs:
             -D TDESKTOP_BUILD_UPDATE_TESTS=ON ^
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=OFF
 
-          cmake --build ..\out --config ${{ steps.config.outputs.build_config }} --parallel
+      - name: Build updater and vault tests
+        run: |
+          cmake --build "%TBUILD%\%REPO_NAME%\out" --config ${{ steps.config.outputs.build_config }} --target test_update_verify test_update_unpack test_updater_win test_wicked_vault_cleanup --parallel
 
       - name: Verify updater and vault safety
         run: |
@@ -224,6 +226,10 @@ jobs:
           %TBUILD%\%REPO_NAME%\out\${{ steps.config.outputs.build_config }}\test_updater_win.exe
           if errorlevel 1 exit /b 1
           %TBUILD%\%REPO_NAME%\out\${{ steps.config.outputs.build_config }}\test_wicked_vault_cleanup.exe
+
+      - name: Build WickedGram
+        run: |
+          cmake --build "%TBUILD%\%REPO_NAME%\out" --config ${{ steps.config.outputs.build_config }} --parallel
 
       - name: Create signed WickedGram update
         if: github.ref == 'refs/heads/dev' && github.event_name != 'pull_request'
