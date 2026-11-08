@@ -206,6 +206,7 @@ jobs:
 
           call configure.bat x64 %API_CONFIG% ^
             -D CMAKE_CONFIGURATION_TYPES=${{ steps.config.outputs.build_config }} ^
+            -D DESKTOP_APP_SPECIAL_TARGET=win64 ^
             -D CMAKE_COMPILE_WARNING_AS_ERROR=OFF ^
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=OFF ^
             -D TDESKTOP_UPDATE_CHANNEL=canary-public ^
@@ -257,6 +258,9 @@ jobs:
           $env:SIGNING_KEY = ''
           Push-Location $dist
           try {
+            if (-not (Test-Path -LiteralPath "$out/Packer.exe")) {
+              cmake --build (Join-Path $env:TBUILD "$env:REPO_NAME/out") --config ${{ steps.config.outputs.build_config }} --target Packer
+            }
             $paths = @('-path', "$stage/Telegram.exe", '-path', "$stage/Updater.exe")
             if (Test-Path -LiteralPath "$stage/agent.exe") { $paths += @('-path', "$stage/agent.exe") }
             & "$out/Packer.exe" @paths -version $baseVersion -target win64 -channel canary-public -counter $env:WICKEDGRAM_BUILD_COUNTER -keys-loc "$env:TBUILD/$env:REPO_NAME/Telegram/Resources/update" -local-key $keyPath -local-key-id wickedgram-dev-1
