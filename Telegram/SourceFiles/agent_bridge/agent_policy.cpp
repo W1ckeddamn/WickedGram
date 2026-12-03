@@ -8,6 +8,9 @@ https://github.com/W1ckeddamn/WickedGram/blob/dev/LEGAL
 #include "agent_policy.h"
 
 #include "agent_bridge/agent_settings.h"
+#include "base/algorithm.h"
+
+#include <algorithm>
 
 namespace AgentBridge {
 
@@ -56,8 +59,9 @@ bool Policy::authorize(
 	}
 	
 	// Find chat access
-	const auto chatIt = ranges::find_if(
-		profile->allowedChats,
+	const auto chatIt = std::find_if(
+		profile->allowedChats.begin(),
+		profile->allowedChats.end(),
 		[peerId](const Profile::ChatAccess &access) {
 			return access.peerId == peerId;
 		});
@@ -108,8 +112,9 @@ void Policy::updateProfile(const QString &profileId, Profile profile) {
 
 void Policy::removeProfile(const QString &profileId) {
 	_profiles.erase(
-		ranges::remove_if(
-			_profiles,
+		std::remove_if(
+			_profiles.begin(),
+			_profiles.end(),
 			[&](const Profile &p) { return p.id == profileId; }),
 		_profiles.end());
 	rebuildTokenIndex();
@@ -139,7 +144,7 @@ bool Policy::saveToSettings() const {
 
 void Policy::rebuildTokenIndex() {
 	_tokenHashToProfileIndex.clear();
-	for (auto i = 0; i < _profiles.size(); ++i) {
+	for (auto i = 0; i < int(_profiles.size()); ++i) {
 		const auto &profile = _profiles[i];
 		if (!profile.tokenHash.isEmpty()) {
 			_tokenHashToProfileIndex[profile.tokenHash] = i;
@@ -148,15 +153,17 @@ void Policy::rebuildTokenIndex() {
 }
 
 const Profile *Policy::findProfile(const QString &profileId) const {
-	const auto it = ranges::find_if(
-		_profiles,
+	const auto it = std::find_if(
+		_profiles.begin(),
+		_profiles.end(),
 		[&](const Profile &p) { return p.id == profileId; });
 	return (it != _profiles.end()) ? &*it : nullptr;
 }
 
 Profile *Policy::findProfile(const QString &profileId) {
-	const auto it = ranges::find_if(
-		_profiles,
+	const auto it = std::find_if(
+		_profiles.begin(),
+		_profiles.end(),
 		[&](const Profile &p) { return p.id == profileId; });
 	return (it != _profiles.end()) ? &*it : nullptr;
 }

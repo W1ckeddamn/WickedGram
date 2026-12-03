@@ -53,10 +53,18 @@ Using GitHub Actions workflow for consistent builds:
 - BridgeClient implementation complete
 - Known issue: Bridge connection check fails on installed client
 
-**Plan 2 Stage 0 Started**: Investigating build reproducibility
-- Current branch: dev
-- Uncommitted changes: User icon modifications, agent_mcp additions
-- Need to verify: Why installed WickedGram exits without raising bridge
+**Plan 2 Stage 0**: ✅ COMPLETED
+- Verified git state and all 36 submodules
+- Triggered GitHub Actions Debug build (#47000146344)
+- Documented reproducible build procedure
+- Commit: `edd56f3f7c` - Stage 1 foundation
+
+**Plan 2 Stage 1**: 🔄 IN PROGRESS
+- Created `agent_policy.h/cpp` with Principal, Policy, Profile types
+- Added native test targets: `test_agent_bridge_policy`, `test_agent_bridge_http`
+- Integrated into CMake build system
+- Tests are RED (placeholders) - ready for implementation
+- Next: Make tests pass, add ACL to routes, create GUI
 
 ---
 
