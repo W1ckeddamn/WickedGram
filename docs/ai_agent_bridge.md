@@ -276,8 +276,17 @@ agent.exe regdate 123456789
 agent.exe backup export
 agent.exe backup import
 
-# Слушать входящие сообщения в реальном времени (SSE)
+# Слушать входящие сообщения в реальном времени (SSE, только Authorization: Bearer)
 agent.exe events listen
+
+# Команды Agent Platform v2 (конфиг ищется в wickedgram_agent.local.json или передаётся через --config)
+agent.exe --config tdata\wickedgram_agent.local.json capabilities
+agent.exe history 987654321 --limit 50
+agent.exe search 987654321 "release" --limit 20
+agent.exe download 987654321 4052 --kind document
+agent.exe send-file 987654321 "C:\allowed\report.pdf" --kind document
+agent.exe ops get <operation_id>
+agent.exe ops cancel <operation_id>
 ```
 
 ---
