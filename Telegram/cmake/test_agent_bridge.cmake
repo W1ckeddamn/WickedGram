@@ -1,0 +1,52 @@
+# Agent Bridge Policy Tests
+add_executable(test_agent_bridge_policy)
+init_target(test_agent_bridge_policy "(tests)")
+target_include_directories(test_agent_bridge_policy PRIVATE ${src_loc})
+nice_target_sources(test_agent_bridge_policy ${src_loc}
+PRIVATE
+    agent_bridge/agent_policy.h
+    agent_bridge/agent_policy.cpp
+    agent_bridge/agent_settings.h
+    agent_bridge/agent_settings.cpp
+    tests/agent_bridge/policy_tests.cpp
+)
+target_link_libraries(test_agent_bridge_policy
+PRIVATE
+    desktop-app::external_qt
+    desktop-app::external_ranges
+    desktop-app::lib_base
+)
+set_target_properties(test_agent_bridge_policy PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
+# Agent Bridge HTTP Tests
+add_executable(test_agent_bridge_http)
+init_target(test_agent_bridge_http "(tests)")
+target_include_directories(test_agent_bridge_http PRIVATE ${src_loc})
+nice_target_sources(test_agent_bridge_http ${src_loc}
+PRIVATE
+    agent_bridge/agent_policy.h
+    agent_bridge/agent_policy.cpp
+    agent_bridge/agent_server.h
+    agent_bridge/agent_server.cpp
+    agent_bridge/agent_settings.h
+    agent_bridge/agent_settings.cpp
+    tests/agent_bridge/http_server_tests.cpp
+)
+target_link_libraries(test_agent_bridge_http
+PRIVATE
+    desktop-app::external_qt
+    desktop-app::external_ranges
+    desktop-app::lib_base
+)
+set_target_properties(test_agent_bridge_http PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
+# Combined target for convenience
+add_custom_target(agent_bridge_tests)
+add_dependencies(agent_bridge_tests
+    test_agent_bridge_policy
+    test_agent_bridge_http
+)

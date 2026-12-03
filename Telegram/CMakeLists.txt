@@ -59,6 +59,7 @@ include(cmake/generate_update_keys.cmake)
 generate_update_keys(Telegram ${res_loc}/update)
 
 if (DESKTOP_APP_TEST_APPS OR TDESKTOP_BUILD_UPDATE_TESTS)
+    include(cmake/test_agent_bridge.cmake)
     include(cmake/test_wicked_vault.cmake)
     include(cmake/test_update_verify.cmake)
     if (NOT DESKTOP_APP_DISABLE_AUTOUPDATE)
