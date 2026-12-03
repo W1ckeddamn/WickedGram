@@ -130,6 +130,8 @@ PRIVATE
     agent_bridge/agent_operations.h
     agent_bridge/agent_policy.cpp
     agent_bridge/agent_policy.h
+    agent_bridge/agent_serialization.cpp
+    agent_bridge/agent_serialization.h
     agent_bridge/agent_server.cpp
     agent_bridge/agent_server.h
     agent_bridge/agent_settings.cpp
@@ -137,6 +139,8 @@ PRIVATE
 
     api/api_attached_stickers.cpp
     api/api_attached_stickers.h
+    api/api_agent_history.cpp
+    api/api_agent_history.h
     api/api_authorizations.cpp
     api/api_authorizations.h
     api/api_blocked_peers.cpp

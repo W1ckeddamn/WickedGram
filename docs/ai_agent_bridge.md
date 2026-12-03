@@ -96,6 +96,12 @@ flowchart LR
 ### `POST /api/v2/operations/{id}/cancel`
 Отменяет операцию. Если запись уже была передана в Telegram (`dispatched`), операция переводится в состояние `unknown` с кодом `delivery_unknown` без обещания отмены на сервере.
 
+### `POST /api/v2/history`
+Создаёт асинхронную операцию чтения облачной истории (`202` + `operation_id`). Тело: `{ "chat_id": "...", "limit": 50, "cursor": "..."? }`. Возвращает сообщения в порядке возрастания внутри страницы, `source: "telegram"`, `next_cursor`, `exhausted`, `complete_history: false`. Не помечает сообщения прочитанными.
+
+### `POST /api/v2/search`
+Создаёт асинхронную операцию облачного поиска внутри одного разрешённого чата (`202` + `operation_id`). Тело: `{ "chat_id": "...", "query": "...", "limit": 50, "cursor": "..."? }`. Требует `history.read` + `messages.search`. Подписанный HMAC-курсор привязан к профилю, аккаунту, чату, типу запроса и поисковой строке (TTL 24 часа).
+
 ---
 
 ### `GET /api/chats`

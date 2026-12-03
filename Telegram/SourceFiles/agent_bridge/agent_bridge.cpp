@@ -4,6 +4,7 @@ an open-source fork of Telegram Desktop.
 */
 #include "agent_bridge/agent_bridge.h"
 
+#include "api/api_agent_history.h"
 #include "core/application.h"
 #include "settings.h"
 #include "main/main_domain.h"
@@ -27,11 +28,13 @@ an open-source fork of Telegram Desktop.
 #include "window/window_session_controller.h"
 #include "window/window_controller.h"
 
+#include <QtCore/QDateTime>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSet>
 #include <algorithm>
+#include <memory>
 
 namespace Agent {
 namespace {
@@ -363,6 +366,16 @@ HttpResponse Bridge::handleRequest(const HttpRequest &req) {
 			return HttpResponse::Error(405, u"Method Not Allowed: use GET"_q);
 		}
 		return handleCapabilities(req);
+	} else if (req.path == u"/api/v2/history"_q) {
+		if (req.method != u"POST"_q) {
+			return HttpResponse::Error(405, u"Method Not Allowed: use POST"_q);
+		}
+		return handleCloudPageRequest(req, false);
+	} else if (req.path == u"/api/v2/search"_q) {
+		if (req.method != u"POST"_q) {
+			return HttpResponse::Error(405, u"Method Not Allowed: use POST"_q);
+		}
+		return handleCloudPageRequest(req, true);
 	} else if (req.path == u"/api/chats"_q) {
 		if (req.method != u"GET"_q) {
 			return HttpResponse::Error(405, u"Method Not Allowed: use GET"_q);
@@ -479,8 +492,8 @@ HttpResponse Bridge::handleCapabilities(const HttpRequest &req) {
 
 	QJsonObject features;
 	features[u"operations"_q] = true;
-	features[u"cloud_history"_q] = false;
-	features[u"cloud_search"_q] = false;
+	features[u"cloud_history"_q] = true;
+	features[u"cloud_search"_q] = true;
 	features[u"files_download"_q] = false;
 	features[u"files_send"_q] = false;
 
@@ -510,6 +523,171 @@ HttpResponse Bridge::handleCapabilities(const HttpRequest &req) {
 	res[u"features"_q] = features;
 	res[u"limits"_q] = limits;
 	return HttpResponse::Json(200, res);
+}
+
+HttpResponse Bridge::handleCloudPageRequest(
+		const HttpRequest &req,
+		bool isSearch) {
+	const auto session = activeSession();
+	if (!session) {
+		return HttpResponse::Error(
+			403,
+			u"account_inactive"_q,
+			u"Client not logged in"_q);
+	}
+
+	const auto chatIdStr = req.body.value(u"chat_id"_q).toVariant().toString().trimmed();
+	const auto perm = isSearch
+		? AgentBridge::ChatPermission::MessagesSearch
+		: AgentBridge::ChatPermission::HistoryRead;
+	uint64 rawId = 0;
+	const auto accessErr = checkChatAccess(req.principal, chatIdStr, perm, rawId);
+	if (accessErr.status != 200) {
+		return accessErr;
+	}
+
+	const auto normalizedQuery = isSearch
+		? AgentBridge::NormalizeSearchQuery(req.body.value(u"query"_q).toString())
+		: QString();
+	if (isSearch && normalizedQuery.isEmpty()) {
+		return HttpResponse::Error(
+			400,
+			u"invalid_request"_q,
+			u"Search query must not be empty"_q);
+	}
+
+	int limit = 50;
+	if (req.body.contains(u"limit"_q)) {
+		const auto limitVal = req.body.value(u"limit"_q);
+		if (!limitVal.isDouble()) {
+			return HttpResponse::Error(
+				400,
+				u"invalid_request"_q,
+				u"limit must be an integer between 1 and 100"_q);
+		}
+		limit = std::clamp(int(limitVal.toInteger(50)), 1, 100);
+	}
+
+	const auto kindStr = isSearch ? u"search"_q : u"history"_q;
+	const auto nowMs = QDateTime::currentMSecsSinceEpoch();
+	std::optional<AgentBridge::CloudCursor> prevCursor;
+	const auto cursorStr = req.body.value(u"cursor"_q).toString().trimmed();
+	if (!cursorStr.isEmpty()) {
+		const auto decoded = _cursorCodec.decode(
+			cursorStr,
+			req.principal.profileId,
+			req.principal.accountId,
+			chatIdStr,
+			kindStr,
+			normalizedQuery,
+			nowMs);
+		if (!decoded) {
+			return HttpResponse::Error(
+				400,
+				decoded.error(),
+				u"Invalid or expired cursor"_q);
+		}
+		prevCursor = *decoded;
+	}
+
+	const auto cancelHook = std::make_shared<Fn<void()>>();
+	const auto opKind = isSearch
+		? AgentBridge::OperationKind::MessagesSearch
+		: AgentBridge::OperationKind::HistoryRead;
+
+	auto created = _operations.create({
+		.principal = req.principal,
+		.kind = opKind,
+		.peerId = rawId,
+		.requiredPermission = perm,
+		.onCancel = [cancelHook] {
+			if (*cancelHook) {
+				(*cancelHook)();
+			}
+		},
+	});
+	if (!created) {
+		return HttpResponse::Error(
+			429,
+			created.error().code,
+			created.error().message,
+			created.error().retryAfterSeconds);
+	}
+
+	const auto opId = *created;
+	const auto offsetId = prevCursor ? prevCursor->offsetId : qint64(0);
+	const auto principal = req.principal;
+
+	auto onFetched = [=, this](Api::AgentHistoryResult rpcResult) {
+		if (!_operations.isActive(opId)) {
+			return;
+		}
+		if (activeAccountId() != principal.accountId) {
+			_operations.fail(
+				opId,
+				u"account_inactive"_q,
+				u"Bound account is no longer active"_q);
+			return;
+		}
+		if (!GlobalSettings().policy().authorize(principal, rawId, perm)) {
+			_operations.fail(
+				opId,
+				u"permission_denied"_q,
+				u"Chat access was revoked before completion"_q);
+			return;
+		}
+		if (!rpcResult.ok) {
+			_operations.fail(
+				opId,
+				rpcResult.errorCode,
+				rpcResult.errorMessage,
+				rpcResult.retryAfterSeconds);
+			return;
+		}
+
+		const auto page = AgentBridge::BuildCloudPage(
+			rpcResult.messages,
+			prevCursor,
+			principal,
+			chatIdStr,
+			kindStr,
+			normalizedQuery,
+			rpcResult.relatedChatId,
+			_cursorCodec,
+			QDateTime::currentMSecsSinceEpoch());
+		if (!page) {
+			_operations.fail(
+				opId,
+				page.error(),
+				u"Cloud pagination stalled without boundary progress"_q);
+			return;
+		}
+
+		_operations.complete(opId, page->toJson());
+	};
+
+	_operations.markRunning(opId, AgentBridge::DispatchPhase::Dispatched);
+	*cancelHook = isSearch
+		? Api::AgentHistory::SearchMessages(
+			session,
+			PeerId(rawId),
+			normalizedQuery,
+			offsetId,
+			limit,
+			std::move(onFetched))
+		: Api::AgentHistory::FetchHistory(
+			session,
+			PeerId(rawId),
+			offsetId,
+			limit,
+			std::move(onFetched));
+
+	QJsonObject res;
+	res[u"status"_q] = u"ok"_q;
+	res[u"operation_id"_q] = opId;
+	res[u"kind"_q] = AgentBridge::OperationKindToString(opKind);
+	res[u"state"_q] = u"running"_q;
+	return HttpResponse::Json(202, res);
 }
 
 HttpResponse Bridge::handleGetOperation(

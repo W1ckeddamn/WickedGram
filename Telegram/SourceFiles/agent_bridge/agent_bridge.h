@@ -6,6 +6,7 @@ an open-source fork of Telegram Desktop.
 
 #include "agent_bridge/agent_operations.h"
 #include "agent_bridge/agent_policy.h"
+#include "agent_bridge/agent_serialization.h"
 #include "agent_bridge/agent_server.h"
 #include "agent_bridge/agent_settings.h"
 
@@ -51,6 +52,7 @@ private:
 
 	HttpResponse handleStatus(const HttpRequest &req);
 	HttpResponse handleCapabilities(const HttpRequest &req);
+	HttpResponse handleCloudPageRequest(const HttpRequest &req, bool isSearch);
 	HttpResponse handleGetOperation(
 		const HttpRequest &req,
 		const QString &operationId);
@@ -71,6 +73,7 @@ private:
 
 	std::unique_ptr<Server> _server;
 	AgentBridge::OperationManager _operations;
+	AgentBridge::CursorCodec _cursorCodec;
 	QTimer _operationSweepTimer;
 	Main::Session *_session = nullptr;
 	QString _lastAccountId;

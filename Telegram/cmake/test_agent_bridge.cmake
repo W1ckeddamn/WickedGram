@@ -76,10 +76,39 @@ set_target_properties(test_agent_bridge_operations PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
 )
 
+# Agent Bridge History Tests
+add_executable(test_agent_bridge_history)
+init_target(test_agent_bridge_history "(tests)")
+target_include_directories(test_agent_bridge_history PRIVATE ${src_loc})
+nice_target_sources(test_agent_bridge_history ${src_loc}
+PRIVATE
+    agent_bridge/agent_operations.h
+    agent_bridge/agent_operations.cpp
+    agent_bridge/agent_policy.h
+    agent_bridge/agent_policy.cpp
+    agent_bridge/agent_serialization.h
+    agent_bridge/agent_serialization.cpp
+    agent_bridge/agent_settings.h
+    agent_bridge/agent_settings.cpp
+    tests/agent_bridge/history_tests.cpp
+)
+target_link_libraries(test_agent_bridge_history
+PRIVATE
+    desktop-app::external_qt
+    desktop-app::external_ranges
+    desktop-app::lib_base
+    desktop-app::lib_crl
+    desktop-app::lib_rpl
+)
+set_target_properties(test_agent_bridge_history PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
 # Combined target for convenience
 add_custom_target(agent_bridge_tests)
 add_dependencies(agent_bridge_tests
     test_agent_bridge_policy
     test_agent_bridge_http
     test_agent_bridge_operations
+    test_agent_bridge_history
 )
