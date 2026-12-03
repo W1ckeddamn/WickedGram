@@ -126,6 +126,8 @@ PRIVATE
     agent_bridge/agent_bridge.h
     agent_bridge/agent_bridge_box.cpp
     agent_bridge/agent_bridge_box.h
+    agent_bridge/agent_operations.cpp
+    agent_bridge/agent_operations.h
     agent_bridge/agent_policy.cpp
     agent_bridge/agent_policy.h
     agent_bridge/agent_server.cpp

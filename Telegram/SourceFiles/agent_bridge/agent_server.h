@@ -42,7 +42,8 @@ struct HttpResponse {
 	static HttpResponse Error(
 		int status,
 		const QString &code,
-		const QString &message);
+		const QString &message,
+		int retryAfterSeconds = 0);
 	static HttpResponse SSE();
 };
 

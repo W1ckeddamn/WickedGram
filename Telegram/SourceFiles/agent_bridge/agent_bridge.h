@@ -4,11 +4,13 @@ an open-source fork of Telegram Desktop.
 */
 #pragma once
 
+#include "agent_bridge/agent_operations.h"
 #include "agent_bridge/agent_policy.h"
 #include "agent_bridge/agent_server.h"
 #include "agent_bridge/agent_settings.h"
 
 #include <QtCore/QHash>
+#include <QtCore/QTimer>
 #include <rpl/lifetime.h>
 #include <memory>
 
@@ -48,6 +50,13 @@ private:
 		uint64 &outPeerId) const;
 
 	HttpResponse handleStatus(const HttpRequest &req);
+	HttpResponse handleCapabilities(const HttpRequest &req);
+	HttpResponse handleGetOperation(
+		const HttpRequest &req,
+		const QString &operationId);
+	HttpResponse handleCancelOperation(
+		const HttpRequest &req,
+		const QString &operationId);
 	HttpResponse handleGetChats(const HttpRequest &req);
 	HttpResponse handleGetChat(const HttpRequest &req, const QString &chatIdStr);
 	HttpResponse handleGetMessages(const HttpRequest &req, const QString &chatIdStr);
@@ -58,10 +67,13 @@ private:
 
 	void onNewItemAdded(not_null<HistoryItem*> item);
 	void updateServerState();
-	void syncSseWithPolicy();
+	void syncStateWithPolicy();
 
 	std::unique_ptr<Server> _server;
+	AgentBridge::OperationManager _operations;
+	QTimer _operationSweepTimer;
 	Main::Session *_session = nullptr;
+	QString _lastAccountId;
 	QHash<QString, QString> _lastProfileTokenHashes;
 	uint16 _activePort = 0;
 

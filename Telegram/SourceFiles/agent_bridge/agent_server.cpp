@@ -70,13 +70,17 @@ HttpResponse HttpResponse::Error(int status, const QString &message) {
 HttpResponse HttpResponse::Error(
 		int status,
 		const QString &code,
-		const QString &message) {
+		const QString &message,
+		int retryAfterSeconds) {
 	QJsonObject obj;
 	obj[u"status"_q] = u"error"_q;
 	obj[u"code"_q] = code;
 	obj[u"http_status"_q] = status;
 	obj[u"message"_q] = message;
 	obj[u"error"_q] = message;
+	if (retryAfterSeconds > 0) {
+		obj[u"retry_after_seconds"_q] = retryAfterSeconds;
+	}
 	return Json(status, obj);
 }
 

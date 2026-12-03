@@ -87,6 +87,17 @@ flowchart LR
 
 ---
 
+### `GET /api/v2/capabilities`
+Возвращает версию API (`2`), поддерживаемые возможности (`features`), лимиты (`limits`), разрешения профиля и привязанный `account_id` без раскрытия телефона или списка чужих чатов.
+
+### `GET /api/v2/operations/{id}`
+Возвращает состояние асинхронной операции (`queued`, `running`, `succeeded`, `failed`, `cancelled`, `unknown`) и её результат при повторной проверке ACL. Чужой или истёкший `operation_id` возвращает `404 not_found`.
+
+### `POST /api/v2/operations/{id}/cancel`
+Отменяет операцию. Если запись уже была передана в Telegram (`dispatched`), операция переводится в состояние `unknown` с кодом `delivery_unknown` без обещания отмены на сервере.
+
+---
+
 ### `GET /api/chats`
 Получить список активных диалогов из списка чатов.
 

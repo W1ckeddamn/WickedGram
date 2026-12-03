@@ -30,10 +30,38 @@ an open-source fork of Telegram Desktop.
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QSet>
 #include <algorithm>
 
 namespace Agent {
 namespace {
+
+HttpResponse OperationLookupErrorResponse(
+		AgentBridge::OperationLookupError error) {
+	switch (error) {
+	case AgentBridge::OperationLookupError::AccountInactive:
+		return HttpResponse::Error(
+			403,
+			u"account_inactive"_q,
+			u"Bound account is not active"_q);
+	case AgentBridge::OperationLookupError::ProfileDisabled:
+		return HttpResponse::Error(
+			403,
+			u"profile_disabled"_q,
+			u"Profile is disabled"_q);
+	case AgentBridge::OperationLookupError::PermissionDenied:
+		return HttpResponse::Error(
+			403,
+			u"permission_denied"_q,
+			u"Permission denied for operation"_q);
+	case AgentBridge::OperationLookupError::NotFound:
+	default:
+		return HttpResponse::Error(
+			404,
+			u"not_found"_q,
+			u"Operation not found"_q);
+	}
+}
 
 QJsonObject ItemToJson(not_null<HistoryItem*> item) {
 	QJsonObject obj;
@@ -146,10 +174,18 @@ Bridge::Bridge() {
 		updateServerState();
 	}, _lifetime);
 
+	_operationSweepTimer.setInterval(1000);
+	QObject::connect(&_operationSweepTimer, &QTimer::timeout, [=] {
+		_operations.checkTimeouts();
+		_operations.pruneExpired();
+	});
+	_operationSweepTimer.start();
+
 	updateServerState();
 }
 
 Bridge::~Bridge() {
+	_operationSweepTimer.stop();
 	if (_server) {
 		_server->stop();
 	}
@@ -182,7 +218,7 @@ void Bridge::updateServerState() {
 	if (!settings.enabled()) {
 		_activePort = 0;
 		_server->stop();
-		syncSseWithPolicy();
+		syncStateWithPolicy();
 		return;
 	}
 
@@ -193,10 +229,10 @@ void Bridge::updateServerState() {
 			_activePort = 0;
 		}
 	}
-	syncSseWithPolicy();
+	syncStateWithPolicy();
 }
 
-void Bridge::syncSseWithPolicy() {
+void Bridge::syncStateWithPolicy() {
 	const auto &profiles = GlobalSettings().policy().profiles();
 	QHash<QString, QString> currentHashes;
 	for (const auto &profile : profiles) {
@@ -205,20 +241,29 @@ void Bridge::syncSseWithPolicy() {
 		}
 	}
 
-	if (_server) {
-		for (auto it = _lastProfileTokenHashes.cbegin();
-			it != _lastProfileTokenHashes.cend();
-			++it) {
-			const auto curIt = currentHashes.constFind(it.key());
-			if (curIt == currentHashes.cend() || curIt.value() != it.value()) {
+	for (auto it = _lastProfileTokenHashes.cbegin();
+		it != _lastProfileTokenHashes.cend();
+		++it) {
+		const auto curIt = currentHashes.constFind(it.key());
+		if (curIt == currentHashes.cend() || curIt.value() != it.value()) {
+			if (_server) {
 				_server->disconnectProfile(it.key());
 			}
+			_operations.onProfileRevoked(it.key());
 		}
 	}
 	_lastProfileTokenHashes = std::move(currentHashes);
 }
 
 void Bridge::setSession(Main::Session *session) {
+	const auto nextAccountId = (session && session->user())
+		? QString::number(session->userId().bare)
+		: QString();
+	if (!_lastAccountId.isEmpty() && _lastAccountId != nextAccountId) {
+		_operations.onAccountDeactivated(_lastAccountId);
+	}
+	_lastAccountId = nextAccountId;
+
 	_session = session;
 	_sessionLifetime.destroy();
 
@@ -313,6 +358,11 @@ HttpResponse Bridge::handleRequest(const HttpRequest &req) {
 			return HttpResponse::Error(405, u"Method Not Allowed: use GET"_q);
 		}
 		return handleStatus(req);
+	} else if (req.path == u"/api/v2/capabilities"_q) {
+		if (req.method != u"GET"_q) {
+			return HttpResponse::Error(405, u"Method Not Allowed: use GET"_q);
+		}
+		return handleCapabilities(req);
 	} else if (req.path == u"/api/chats"_q) {
 		if (req.method != u"GET"_q) {
 			return HttpResponse::Error(405, u"Method Not Allowed: use GET"_q);
@@ -335,6 +385,26 @@ HttpResponse Bridge::handleRequest(const HttpRequest &req) {
 			403,
 			u"unsupported_for_agent"_q,
 			u"Endpoint is not available to agent profiles"_q);
+	}
+
+	// Route /api/v2/operations/{id}(/cancel)?
+	static const auto opRoute = QRegularExpression(
+		u"^/api/v2/operations/([^/]+?)(?:/(cancel))?$"_q);
+	const auto opMatch = opRoute.match(req.path);
+	if (opMatch.hasMatch()) {
+		const auto operationId = opMatch.captured(1);
+		const auto action = opMatch.captured(2);
+		if (action.isEmpty()) {
+			if (req.method == u"GET"_q) {
+				return handleGetOperation(req, operationId);
+			}
+			return HttpResponse::Error(405, u"Method Not Allowed: use GET"_q);
+		} else if (action == u"cancel"_q) {
+			if (req.method == u"POST"_q) {
+				return handleCancelOperation(req, operationId);
+			}
+			return HttpResponse::Error(405, u"Method Not Allowed: use POST"_q);
+		}
 	}
 
 	// Route /api/chats/{chat_id}(/(messages|read|typing))?
@@ -384,6 +454,90 @@ HttpResponse Bridge::handleStatus(const HttpRequest &req) {
 	res[u"profile_id"_q] = req.principal.profileId;
 	res[u"account_id"_q] = req.principal.accountId;
 	return HttpResponse::Json(200, res);
+}
+
+HttpResponse Bridge::handleCapabilities(const HttpRequest &req) {
+	const auto &policy = GlobalSettings().policy();
+	const auto *profile = policy.profileById(req.principal.profileId);
+	if (!profile || !profile->enabled) {
+		return HttpResponse::Error(
+			403,
+			u"profile_disabled"_q,
+			u"Profile is disabled"_q);
+	}
+
+	QSet<QString> grantedPerms;
+	for (const auto &chat : profile->allowedChats) {
+		for (const auto perm : chat.permissions) {
+			grantedPerms.insert(AgentBridge::PermissionToString(perm));
+		}
+	}
+	QJsonArray permArray;
+	for (const auto &permName : grantedPerms) {
+		permArray.append(permName);
+	}
+
+	QJsonObject features;
+	features[u"operations"_q] = true;
+	features[u"cloud_history"_q] = false;
+	features[u"cloud_search"_q] = false;
+	features[u"files_download"_q] = false;
+	features[u"files_send"_q] = false;
+
+	QJsonObject limits;
+	limits[u"page_messages_max"_q] = 100;
+	limits[u"response_json_max_bytes"_q] =
+		AgentBridge::OperationManager::kMaxResultJsonBytes;
+	limits[u"active_operations_per_profile"_q] =
+		AgentBridge::OperationManager::kMaxActivePerProfile;
+	limits[u"active_operations_total"_q] =
+		AgentBridge::OperationManager::kMaxActiveTotal;
+	limits[u"read_timeout_seconds"_q] =
+		AgentBridge::OperationManager::kReadTimeoutMs / 1000;
+	limits[u"file_timeout_seconds"_q] =
+		AgentBridge::OperationManager::kFileTimeoutMs / 1000;
+	limits[u"file_max_bytes"_q] = 52428800;
+	limits[u"staging_max_bytes"_q] = 524288000;
+	limits[u"concurrent_transfers_per_profile"_q] = 2;
+
+	QJsonObject res;
+	res[u"status"_q] = u"ok"_q;
+	res[u"api_version"_q] = 2;
+	res[u"profile_id"_q] = req.principal.profileId;
+	res[u"account_id"_q] = req.principal.accountId;
+	res[u"allowed_chat_count"_q] = int(profile->allowedChats.size());
+	res[u"permissions"_q] = permArray;
+	res[u"features"_q] = features;
+	res[u"limits"_q] = limits;
+	return HttpResponse::Json(200, res);
+}
+
+HttpResponse Bridge::handleGetOperation(
+		const HttpRequest &req,
+		const QString &operationId) {
+	const auto snap = _operations.snapshot(
+		req.principal,
+		operationId,
+		GlobalSettings().policy(),
+		activeAccountId());
+	if (!snap) {
+		return OperationLookupErrorResponse(snap.error());
+	}
+	return HttpResponse::Json(200, snap->toJson());
+}
+
+HttpResponse Bridge::handleCancelOperation(
+		const HttpRequest &req,
+		const QString &operationId) {
+	const auto res = _operations.cancel(
+		req.principal,
+		operationId,
+		GlobalSettings().policy(),
+		activeAccountId());
+	if (!res) {
+		return OperationLookupErrorResponse(res.error());
+	}
+	return HttpResponse::Json(200, res->toJson());
 }
 
 HttpResponse Bridge::handleGetChats(const HttpRequest &req) {
