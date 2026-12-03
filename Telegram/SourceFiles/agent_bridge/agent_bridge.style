@@ -1,0 +1,40 @@
+/*
+This file is part of WickedGram Desktop,
+the Telegram Desktop fork with enhanced features.
+
+For license and copyright information please follow this link:
+https://github.com/Wickeddamn/WickedGram/blob/dev/LEGAL
+*/
+using "boxes/boxes.style";
+
+agentProfileNameField: InputField(defaultInputField) {
+}
+
+agentPortInputField: InputField(defaultInputField) {
+	width: 100px;
+}
+
+agentSectionPadding: margins(22px, 6px, 22px, 6px);
+agentProfileCardPadding: margins(22px, 8px, 22px, 4px);
+agentProfileMetaPadding: margins(22px, 2px, 22px, 2px);
+agentMigrationTitle: FlatLabel(defaultFlatLabel) {
+	style: TextStyle(defaultTextStyle) {
+		font: semiboldFont;
+	}
+	textFg: boxTextFgError;
+}
+agentProfileTitle: FlatLabel(defaultFlatLabel) {
+	style: TextStyle(defaultTextStyle) {
+		font: semiboldFont;
+	}
+	textFg: boxTitleFg;
+}
+agentMetaLabel: FlatLabel(defaultFlatLabel) {
+	textFg: windowSubTextFg;
+}
+agentTokenLabel: FlatLabel(defaultFlatLabel) {
+	style: TextStyle(defaultTextStyle) {
+		font: semiboldFont;
+	}
+	textFg: windowActiveTextFg;
+}

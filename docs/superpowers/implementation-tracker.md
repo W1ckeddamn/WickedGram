@@ -26,15 +26,14 @@
 
 ### Stage 1 Objectives
 - [x] Create test directory structure `tests/agent_bridge/`
-- [x] Create policy_tests.cpp with RED placeholders
-- [x] Create http_server_tests.cpp with RED placeholders  
-- [x] Design and implement agent_policy.h/cpp (Principal, Policy, Profile)
-- [ ] Add native test target to CMakeLists.txt
-- [ ] Implement real policy tests (make them pass)
-- [ ] Add ACL to existing server routes
-- [ ] Create profile management GUI
-- [ ] Migrate from single token to profiles
-- [ ] Verify with native test execution
+- [x] Create policy_tests.cpp and http_server_tests.cpp (real policy, settings migration, HTTP hardening & SSE filtering tests)
+- [x] Design and implement agent_policy.h/cpp (Principal, Policy, Profile, JSON serialization)
+- [x] Add native test targets (`test_agent_bridge_policy`, `test_agent_bridge_http`, `agent_bridge_tests`) and `agent_policy` to CMakeLists.txt
+- [x] Implement versioned atomic config (`QSaveFile`) and legacy single-token migration in `agent_settings`
+- [x] Harden `agent_server` (Bearer-only, reject `Origin`, no wildcard CORS, 16 KiB/64 KiB/5s limits, strict JSON)
+- [x] Add ACL to all existing server routes & per-subscriber SSE filtering in `agent_bridge`
+- [x] Create profile management GUI in `agent_bridge_box` with `.style` and `lang.strings` localization
+- [ ] Verify native build and test execution via CI (`test_agent_bridge_policy`, `test_agent_bridge_http`, `Telegram`)
 
 ### Build Strategy
 Using GitHub Actions workflow for consistent builds:

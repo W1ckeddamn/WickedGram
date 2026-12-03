@@ -1,19 +1,20 @@
 # Stage 1: Профили, права и закрытие обходов
 
-**Status**: 🔄 Starting
+**Status**: 🔄 Implemented locally, awaiting CI/native build verification
 **Priority**: P0
 **Dependencies**: Stage 0 complete
 
 ## Objectives
 
-- [ ] Create native test target `agent_bridge_tests`
-- [ ] Implement Principal and Policy system
-- [ ] Create versioned profile configuration
-- [ ] Add profile-based token authentication
-- [ ] Close query-token and wildcard CORS bypasses
-- [ ] Add ACL checks to all existing routes
-- [ ] Create GUI for profile management
-- [ ] Update atlas and documentation
+- [x] Create native test target `agent_bridge_tests` (`test_agent_bridge_policy`, `test_agent_bridge_http`)
+- [x] Implement Principal and Policy system
+- [x] Create versioned profile configuration (`QSaveFile`) and legacy token migration
+- [x] Add profile-based token authentication (SHA-256 `token_hash`)
+- [x] Close query-token and wildcard CORS bypasses; reject `Origin`; enforce 16 KiB/64 KiB/5s limits
+- [x] Add ACL checks to all existing routes (`404 not_found` on forbidden chats, `403 unsupported_for_agent` on regdate/backup, per-subscriber SSE filtering)
+- [x] Create GUI for profile management (`agent_bridge_box.cpp`, `agent_bridge.style`, `lang.strings`)
+- [x] Update atlas (`Telegram/SourceFiles/AGENTS.md`) and documentation (`docs/ai_agent_bridge.md`)
+- [ ] Run native tests and Debug build in CI / local MSVC environment
 
 ## File Structure (Proposed)
 

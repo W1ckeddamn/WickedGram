@@ -216,7 +216,7 @@ jobs:
 
       - name: Build updater and vault tests
         run: |
-          cmake --build "%TBUILD%\%REPO_NAME%\out" --config ${{ steps.config.outputs.build_config }} --target test_update_verify test_update_unpack test_updater_win test_wicked_vault_cleanup --parallel
+          cmake --build "%TBUILD%\%REPO_NAME%\out" --config ${{ steps.config.outputs.build_config }} --target test_update_verify test_update_unpack test_updater_win test_wicked_vault_cleanup test_agent_bridge_policy test_agent_bridge_http --parallel
 
       - name: Verify updater and vault safety
         run: |
@@ -227,6 +227,10 @@ jobs:
           %TBUILD%\%REPO_NAME%\out\${{ steps.config.outputs.build_config }}\test_updater_win.exe
           if errorlevel 1 exit /b 1
           %TBUILD%\%REPO_NAME%\out\${{ steps.config.outputs.build_config }}\test_wicked_vault_cleanup.exe
+          if errorlevel 1 exit /b 1
+          %TBUILD%\%REPO_NAME%\out\${{ steps.config.outputs.build_config }}\test_agent_bridge_policy.exe
+          if errorlevel 1 exit /b 1
+          %TBUILD%\%REPO_NAME%\out\${{ steps.config.outputs.build_config }}\test_agent_bridge_http.exe
 
       - name: Build WickedGram
         run: |

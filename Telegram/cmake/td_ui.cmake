@@ -25,6 +25,7 @@ set(style_files
     ui/controls/ttl_media.style
     ui/controls/userpic_button.style
     boxes/boxes.style
+    agent_bridge/agent_bridge.style
     api/api_chat_invite.style
     boxes/add_contact_box.style
     boxes/background_preview_box.style

@@ -5,6 +5,7 @@ an open-source fork of Telegram Desktop.
 #include "agent_bridge/agent_bridge.h"
 
 #include "core/application.h"
+#include "settings.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
 #include "main/main_account.h"
@@ -26,85 +27,74 @@ an open-source fork of Telegram Desktop.
 #include "window/window_session_controller.h"
 #include "window/window_controller.h"
 
-#include "wicked/wicked_regdate.h"
-#include "wicked/wicked_realname.h"
-#include "wicked/wicked_backup.h"
-#include "wicked/wicked_chat_exporter.h"
-
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 #include <QtCore/QRegularExpression>
+#include <algorithm>
 
 namespace Agent {
 namespace {
 
 QJsonObject ItemToJson(not_null<HistoryItem*> item) {
 	QJsonObject obj;
-	obj["id"] = qint64(item->id.bare);
-	obj["date"] = qint64(item->date());
-	obj["out"] = item->out();
-	obj["text"] = item->originalText().text;
-	obj["unread"] = item->unread(item->history());
+	obj[u"id"_q] = qint64(item->id.bare);
+	obj[u"date"_q] = qint64(item->date());
+	obj[u"out"_q] = item->out();
+	obj[u"text"_q] = item->originalText().text;
+	obj[u"unread"_q] = item->unread(item->history());
 
 	if (const auto from = item->from()) {
-		obj["from_id"] = QString::number(from->id.value);
-		obj["from_name"] = from->name();
+		obj[u"from_id"_q] = QString::number(from->id.value);
+		obj[u"from_name"_q] = from->name();
 		if (const auto user = from->asUser()) {
-			obj["from_username"] = user->username();
+			obj[u"from_username"_q] = user->username();
 		}
 	}
 	if (const auto peer = item->history()->peer) {
-		obj["chat_id"] = QString::number(peer->id.value);
-		obj["chat_title"] = peer->name();
+		obj[u"chat_id"_q] = QString::number(peer->id.value);
+		obj[u"chat_title"_q] = peer->name();
 	}
 	if (const auto replyTo = item->replyToId(); replyTo.bare != 0) {
-		obj["reply_to_id"] = qint64(replyTo.bare);
+		obj[u"reply_to_id"_q] = qint64(replyTo.bare);
 	}
-	obj["has_media"] = (item->media() != nullptr);
+	obj[u"has_media"_q] = (item->media() != nullptr);
 	return obj;
 }
 
 QJsonObject PeerToJson(not_null<PeerData*> peer, History *history) {
 	QJsonObject obj;
-	obj["id"] = QString::number(peer->id.value);
-	obj["title"] = peer->name();
-	obj["username"] = peer->username();
+	obj[u"id"_q] = QString::number(peer->id.value);
+	obj[u"title"_q] = peer->name();
+	obj[u"username"_q] = peer->username();
 	if (peer->isUser()) {
-		obj["type"] = "user";
+		obj[u"type"_q] = u"user"_q;
 		if (const auto user = peer->asUser()) {
-			obj["first_name"] = user->firstName;
-			obj["last_name"] = user->lastName;
-			obj["phone"] = user->phone();
-			obj["is_bot"] = user->isBot();
-			const auto rawUserId = peer->id.value & PeerId::kChatTypeMask;
-			obj["registration_date"] = Wicked::RegDate::FormatRegistrationDate(rawUserId);
-			const auto origName = Wicked::RealNameCache::Instance().getOriginalName(rawUserId);
-			if (!origName.isEmpty()) {
-				obj["original_name"] = origName;
-			}
+			obj[u"first_name"_q] = user->firstName;
+			obj[u"last_name"_q] = user->lastName;
+			obj[u"is_bot"_q] = user->isBot();
 		}
 	} else if (peer->isChannel()) {
-		obj["type"] = (peer->asChannel() && peer->asChannel()->isBroadcast())
-			? "channel"
-			: "supergroup";
+		obj[u"type"_q] = (peer->asChannel() && peer->asChannel()->isBroadcast())
+			? u"channel"_q
+			: u"supergroup"_q;
 	} else if (peer->isChat()) {
-		obj["type"] = "group";
+		obj[u"type"_q] = u"group"_q;
 	} else {
-		obj["type"] = "chat";
+		obj[u"type"_q] = u"chat"_q;
 	}
 
 	if (history) {
-		obj["unread_count"] = history->unreadCount();
+		obj[u"unread_count"_q] = history->unreadCount();
 		if (const auto last = history->lastMessage()) {
 			QJsonObject lastObj;
-			lastObj["id"] = qint64(last->id.bare);
-			lastObj["date"] = qint64(last->date());
-			lastObj["text"] = last->originalText().text;
-			lastObj["out"] = last->out();
+			lastObj[u"id"_q] = qint64(last->id.bare);
+			lastObj[u"date"_q] = qint64(last->date());
+			lastObj[u"text"_q] = last->originalText().text;
+			lastObj[u"out"_q] = last->out();
 			if (const auto from = last->from()) {
-				lastObj["from_name"] = from->name();
+				lastObj[u"from_name"_q] = from->name();
 			}
-			obj["last_message"] = lastObj;
+			obj[u"last_message"_q] = lastObj;
 		}
 	}
 	return obj;
@@ -117,7 +107,9 @@ void Bridge::Start() {
 }
 
 void Bridge::Finish() {
-	Instance()._server->stop();
+	if (Instance()._server) {
+		Instance()._server->stop();
+	}
 }
 
 Bridge &Bridge::Instance() {
@@ -126,17 +118,29 @@ Bridge &Bridge::Instance() {
 }
 
 Bridge::Bridge() {
-	_server = std::make_unique<Server>([=](const HttpRequest &req) {
-		return handleRequest(req);
-	});
+	const auto configPath = cWorkingDir() + u"tdata/wickedgram_agent.json"_q;
+	Settings::SetDefaultConfigPath(configPath);
+	if (GlobalSettings().configPath() != configPath) {
+		GlobalSettings().setConfigPath(configPath);
+	}
+
+	_server = std::make_unique<Server>(
+		[=](const HttpRequest &req) {
+			return handleRequest(req);
+		},
+		[=](const QString &tokenHash) {
+			return GlobalSettings().policy().resolvePrincipal(
+				tokenHash,
+				activeAccountId());
+		});
 
 	// Listen to active session changes across domain
-	Core::App().domain().activeSessionChanges(
+	Core::App().domain().activeSessionValue(
 	) | rpl::on_next([=](Main::Session *session) {
 		setSession(session);
 	}, _lifetime);
 
-	// Listen to setting changes (port, token, enabled)
+	// Listen to setting and policy changes
 	GlobalSettings().updates(
 	) | rpl::on_next([=] {
 		updateServerState();
@@ -159,23 +163,68 @@ uint16 Bridge::port() const {
 	return _server ? _server->port() : 0;
 }
 
-QString Bridge::token() const {
-	return GlobalSettings().token();
+Main::Session *Bridge::activeSession() const {
+	return _session
+		? _session
+		: Core::App().activeAccount().maybeSession();
+}
+
+QString Bridge::activeAccountId() const {
+	const auto session = activeSession();
+	if (session && session->user()) {
+		return QString::number(session->userId().bare);
+	}
+	return QString();
 }
 
 void Bridge::updateServerState() {
 	const auto &settings = GlobalSettings();
 	if (!settings.enabled()) {
+		_activePort = 0;
 		_server->stop();
+		syncSseWithPolicy();
 		return;
 	}
 
-	_server->start(settings.port(), settings.token());
+	if (!_server->isListening() || _activePort != settings.port()) {
+		if (_server->start(settings.port())) {
+			_activePort = settings.port();
+		} else {
+			_activePort = 0;
+		}
+	}
+	syncSseWithPolicy();
+}
+
+void Bridge::syncSseWithPolicy() {
+	const auto &profiles = GlobalSettings().policy().profiles();
+	QHash<QString, QString> currentHashes;
+	for (const auto &profile : profiles) {
+		if (profile.enabled && !profile.tokenHash.isEmpty()) {
+			currentHashes.insert(profile.id, profile.tokenHash);
+		}
+	}
+
+	if (_server) {
+		for (auto it = _lastProfileTokenHashes.cbegin();
+			it != _lastProfileTokenHashes.cend();
+			++it) {
+			const auto curIt = currentHashes.constFind(it.key());
+			if (curIt == currentHashes.cend() || curIt.value() != it.value()) {
+				_server->disconnectProfile(it.key());
+			}
+		}
+	}
+	_lastProfileTokenHashes = std::move(currentHashes);
 }
 
 void Bridge::setSession(Main::Session *session) {
 	_session = session;
 	_sessionLifetime.destroy();
+
+	if (_server) {
+		_server->disconnectAllExceptAccount(activeAccountId());
+	}
 
 	if (_session) {
 		_session->data().newItemAdded(
@@ -186,80 +235,106 @@ void Bridge::setSession(Main::Session *session) {
 }
 
 void Bridge::onNewItemAdded(not_null<HistoryItem*> item) {
-	if (!_server || !_server->isListening()) {
+	if (!_server || !_server->isListening() || _server->sseClientCount() == 0) {
 		return;
 	}
 
+	const auto peer = item->history()->peer;
+	if (!peer) {
+		return;
+	}
+	const auto currentAccount = activeAccountId();
+	if (currentAccount.isEmpty()) {
+		return;
+	}
+
+	const auto &policy = GlobalSettings().policy();
+	const auto peerId = peer->id.value;
+
 	QJsonObject data = ItemToJson(item);
-	data["event"] = "new_message";
-	_server->broadcastEvent(u"message"_q, data);
+	data[u"event"_q] = u"new_message"_q;
+	_server->broadcastEvent(
+		u"message"_q,
+		data,
+		[&](const AgentBridge::Principal &principal) {
+			return principal.accountId == currentAccount
+				&& policy.authorize(
+					principal,
+					peerId,
+					AgentBridge::ChatPermission::HistoryRead);
+		});
+}
+
+HttpResponse Bridge::checkChatAccess(
+		const AgentBridge::Principal &principal,
+		const QString &chatIdStr,
+		AgentBridge::ChatPermission permission,
+		uint64 &outPeerId) const {
+	bool ok = false;
+	const auto rawId = chatIdStr.toULongLong(&ok);
+	if (!ok || rawId == 0) {
+		return HttpResponse::Error(
+			400,
+			u"invalid_request"_q,
+			u"Invalid chat_id format"_q);
+	}
+	outPeerId = rawId;
+
+	const auto &policy = GlobalSettings().policy();
+	if (!policy.hasChatAccess(principal, rawId)) {
+		return HttpResponse::Error(404, u"not_found"_q, u"Chat not found"_q);
+	}
+	if (!policy.authorize(principal, rawId, permission)) {
+		const auto status = (permission == AgentBridge::ChatPermission::HistoryRead)
+			? 404
+			: 403;
+		const auto code = (status == 404)
+			? u"not_found"_q
+			: u"permission_denied"_q;
+		const auto msg = (status == 404)
+			? u"Chat not found"_q
+			: u"Permission denied for chat"_q;
+		return HttpResponse::Error(status, code, msg);
+	}
+	return HttpResponse{};
 }
 
 HttpResponse Bridge::handleRequest(const HttpRequest &req) {
+	const auto currentAccount = activeAccountId();
+	if (currentAccount.isEmpty() || req.principal.accountId != currentAccount) {
+		return HttpResponse::Error(
+			403,
+			u"account_inactive"_q,
+			u"Bound account is not active"_q);
+	}
+
 	if (req.path == u"/api/status"_q) {
+		if (req.method != u"GET"_q) {
+			return HttpResponse::Error(405, u"Method Not Allowed: use GET"_q);
+		}
 		return handleStatus(req);
 	} else if (req.path == u"/api/chats"_q) {
+		if (req.method != u"GET"_q) {
+			return HttpResponse::Error(405, u"Method Not Allowed: use GET"_q);
+		}
 		return handleGetChats(req);
 	} else if (req.path == u"/api/events"_q) {
+		if (req.method != u"GET"_q) {
+			return HttpResponse::Error(405, u"Method Not Allowed: use GET"_q);
+		}
 		return HttpResponse::SSE();
 	} else if (req.path == u"/api/ui/open_chat"_q) {
 		if (req.method != u"POST"_q) {
 			return HttpResponse::Error(405, u"Method Not Allowed: use POST"_q);
 		}
 		return handleOpenChat(req);
-	} else if (req.path == u"/api/user/regdate"_q) {
-		if (req.method != u"GET"_q) {
-			return HttpResponse::Error(405, u"Method Not Allowed: use GET"_q);
-		}
-		const auto userIt = req.query.find(u"user_id"_q);
-		if (userIt == req.query.end()) {
-			return HttpResponse::Error(400, u"Missing user_id query parameter"_q);
-		}
-		bool ok = false;
-		const auto uid = userIt->second.toULongLong(&ok);
-		if (!ok || uid == 0) {
-			return HttpResponse::Error(400, u"Invalid user_id"_q);
-		}
-		const auto rawUserId = uid & PeerId::kChatTypeMask;
-		const auto ts = Wicked::RegDate::EstimateTimestamp(rawUserId);
-		const auto formatted = Wicked::RegDate::FormatRegistrationDate(rawUserId);
-		QJsonObject res;
-		res["status"] = "ok";
-		res["user_id"] = QString::number(uid);
-		res["timestamp"] = qint64(ts);
-		res["registration_date"] = formatted;
-		return HttpResponse::Json(200, res);
-	} else if (req.path == u"/api/settings/backup/export"_q) {
-		if (req.method != u"POST"_q) {
-			return HttpResponse::Error(405, u"Method Not Allowed: use POST"_q);
-		}
-		const auto path = Wicked::BackupManager::ExportBackup();
-		if (path.isEmpty()) {
-			return HttpResponse::Error(500, u"Failed to export backup"_q);
-		}
-		QJsonObject res;
-		res["status"] = "ok";
-		res["backup_path"] = path;
-		return HttpResponse::Json(200, res);
-	} else if (req.path == u"/api/settings/backup/import"_q) {
-		if (req.method != u"POST"_q) {
-			return HttpResponse::Error(405, u"Method Not Allowed: use POST"_q);
-		}
-		auto path = req.body.value("file_path").toString();
-		if (path.isEmpty()) {
-			QDir dir(Wicked::BackupManager::DefaultBackupDirectory());
-			const auto list = dir.entryInfoList(QStringList() << u"*.json"_q, QDir::Files, QDir::Time);
-			if (!list.isEmpty()) {
-				path = list.first().absoluteFilePath();
-			}
-		}
-		if (path.isEmpty() || !Wicked::BackupManager::ImportBackup(path)) {
-			return HttpResponse::Error(400, u"Failed to import backup from: " + path);
-		}
-		QJsonObject res;
-		res["status"] = "ok";
-		res["imported_from"] = path;
-		return HttpResponse::Json(200, res);
+	} else if (req.path == u"/api/user/regdate"_q
+		|| req.path == u"/api/settings/backup/export"_q
+		|| req.path == u"/api/settings/backup/import"_q) {
+		return HttpResponse::Error(
+			403,
+			u"unsupported_for_agent"_q,
+			u"Endpoint is not available to agent profiles"_q);
 	}
 
 	// Route /api/chats/{chat_id}(/(messages|read|typing))?
@@ -295,37 +370,29 @@ HttpResponse Bridge::handleRequest(const HttpRequest &req) {
 		}
 	}
 
-	return HttpResponse::Error(404, u"Endpoint Not Found: " + req.path);
+	return HttpResponse::Error(404, u"not_found"_q, u"Endpoint Not Found"_q);
 }
 
 HttpResponse Bridge::handleStatus(const HttpRequest &req) {
 	QJsonObject res;
-	res["status"] = "ok";
-	res["client"] = "WickedGram Desktop";
-	res["bridge_listening"] = isRunning();
-	res["bridge_port"] = int(port());
-
-	const auto session = _session ? _session : Core::App().activeAccount().maybeSession();
-	if (session && session->user()) {
-		res["logged_in"] = true;
-		const auto user = session->user();
-		QJsonObject userObj;
-		userObj["id"] = QString::number(user->id.value);
-		userObj["name"] = user->name();
-		userObj["username"] = user->username();
-		userObj["phone"] = user->phone();
-		res["user"] = userObj;
-	} else {
-		res["logged_in"] = false;
-	}
-
+	res[u"status"_q] = u"ok"_q;
+	res[u"client"_q] = u"WickedGram Desktop"_q;
+	res[u"bridge_listening"_q] = isRunning();
+	res[u"bridge_port"_q] = int(port());
+	res[u"logged_in"_q] = (activeSession() != nullptr);
+	res[u"account_active"_q] = true;
+	res[u"profile_id"_q] = req.principal.profileId;
+	res[u"account_id"_q] = req.principal.accountId;
 	return HttpResponse::Json(200, res);
 }
 
 HttpResponse Bridge::handleGetChats(const HttpRequest &req) {
-	const auto session = _session ? _session : Core::App().activeAccount().maybeSession();
+	const auto session = activeSession();
 	if (!session) {
-		return HttpResponse::Error(503, u"Client not logged in"_q);
+		return HttpResponse::Error(
+			403,
+			u"account_inactive"_q,
+			u"Client not logged in"_q);
 	}
 
 	int limit = 50;
@@ -335,7 +402,11 @@ HttpResponse Bridge::handleGetChats(const HttpRequest &req) {
 	}
 
 	const auto queryIt = req.query.find(u"query"_q);
-	const auto searchQuery = (queryIt != req.query.end()) ? queryIt->second.toLower() : QString();
+	const auto searchQuery = (queryIt != req.query.end())
+		? queryIt->second.toLower()
+		: QString();
+
+	const auto &policy = GlobalSettings().policy();
 
 	QJsonArray chatsArray;
 	const auto list = session->data().chatsList();
@@ -345,6 +416,14 @@ HttpResponse Bridge::handleGetChats(const HttpRequest &req) {
 			const auto history = key.history();
 			const auto peer = key.peer();
 			if (!peer) {
+				continue;
+			}
+
+			// Enforce ACL before search filtering and before limit
+			if (!policy.authorize(
+					req.principal,
+					peer->id.value,
+					AgentBridge::ChatPermission::HistoryRead)) {
 				continue;
 			}
 
@@ -364,51 +443,65 @@ HttpResponse Bridge::handleGetChats(const HttpRequest &req) {
 	}
 
 	QJsonObject res;
-	res["status"] = "ok";
-	res["count"] = chatsArray.size();
-	res["chats"] = chatsArray;
+	res[u"status"_q] = u"ok"_q;
+	res[u"count"_q] = chatsArray.size();
+	res[u"chats"_q] = chatsArray;
 	return HttpResponse::Json(200, res);
 }
 
 HttpResponse Bridge::handleGetChat(const HttpRequest &req, const QString &chatIdStr) {
-	const auto session = _session ? _session : Core::App().activeAccount().maybeSession();
+	const auto session = activeSession();
 	if (!session) {
-		return HttpResponse::Error(503, u"Client not logged in"_q);
+		return HttpResponse::Error(
+			403,
+			u"account_inactive"_q,
+			u"Client not logged in"_q);
 	}
 
-	bool ok = false;
-	const auto rawId = chatIdStr.toULongLong(&ok);
-	if (!ok || rawId == 0) {
-		return HttpResponse::Error(400, u"Invalid chat_id format"_q);
+	uint64 rawId = 0;
+	const auto accessErr = checkChatAccess(
+		req.principal,
+		chatIdStr,
+		AgentBridge::ChatPermission::HistoryRead,
+		rawId);
+	if (accessErr.status != 200) {
+		return accessErr;
 	}
 
 	const auto peer = session->data().peerLoaded(PeerId(rawId));
 	if (!peer) {
-		return HttpResponse::Error(404, u"Chat not found"_q);
+		return HttpResponse::Error(404, u"not_found"_q, u"Chat not found"_q);
 	}
 
 	const auto history = session->data().historyLoaded(peer);
 	QJsonObject res;
-	res["status"] = "ok";
-	res["chat"] = PeerToJson(peer, history);
+	res[u"status"_q] = u"ok"_q;
+	res[u"chat"_q] = PeerToJson(peer, history);
 	return HttpResponse::Json(200, res);
 }
 
 HttpResponse Bridge::handleGetMessages(const HttpRequest &req, const QString &chatIdStr) {
-	const auto session = _session ? _session : Core::App().activeAccount().maybeSession();
+	const auto session = activeSession();
 	if (!session) {
-		return HttpResponse::Error(503, u"Client not logged in"_q);
+		return HttpResponse::Error(
+			403,
+			u"account_inactive"_q,
+			u"Client not logged in"_q);
 	}
 
-	bool ok = false;
-	const auto rawId = chatIdStr.toULongLong(&ok);
-	if (!ok || rawId == 0) {
-		return HttpResponse::Error(400, u"Invalid chat_id format"_q);
+	uint64 rawId = 0;
+	const auto accessErr = checkChatAccess(
+		req.principal,
+		chatIdStr,
+		AgentBridge::ChatPermission::HistoryRead,
+		rawId);
+	if (accessErr.status != 200) {
+		return accessErr;
 	}
 
 	const auto history = session->data().historyLoaded(PeerId(rawId));
 	if (!history) {
-		return HttpResponse::Error(404, u"History not loaded for chat"_q);
+		return HttpResponse::Error(404, u"not_found"_q, u"Chat not found"_q);
 	}
 
 	int limit = 30;
@@ -433,33 +526,48 @@ HttpResponse Bridge::handleGetMessages(const HttpRequest &req, const QString &ch
 	}
 
 	QJsonObject res;
-	res["status"] = "ok";
-	res["chat_id"] = chatIdStr;
-	res["count"] = messagesArray.size();
-	res["messages"] = messagesArray;
+	res[u"status"_q] = u"ok"_q;
+	res[u"chat_id"_q] = chatIdStr;
+	res[u"count"_q] = messagesArray.size();
+	res[u"messages"_q] = messagesArray;
 	return HttpResponse::Json(200, res);
 }
 
 HttpResponse Bridge::handleSendMessage(const HttpRequest &req, const QString &chatIdStr) {
-	const auto session = _session ? _session : Core::App().activeAccount().maybeSession();
+	const auto session = activeSession();
 	if (!session) {
-		return HttpResponse::Error(503, u"Client not logged in"_q);
+		return HttpResponse::Error(
+			403,
+			u"account_inactive"_q,
+			u"Client not logged in"_q);
 	}
 
-	const auto text = req.body["text"].toString().trimmed();
+	uint64 rawId = 0;
+	const auto accessErr = checkChatAccess(
+		req.principal,
+		chatIdStr,
+		AgentBridge::ChatPermission::MessagesSend,
+		rawId);
+	if (accessErr.status != 200) {
+		return accessErr;
+	}
+
+	const auto text = req.body.value(u"text"_q).toString().trimmed();
 	if (text.isEmpty()) {
-		return HttpResponse::Error(400, u"Missing or empty 'text' in body"_q);
+		return HttpResponse::Error(
+			400,
+			u"invalid_request"_q,
+			u"Missing or empty 'text' in body"_q);
 	}
 
-	bool ok = false;
-	const auto rawId = chatIdStr.toULongLong(&ok);
-	if (!ok || rawId == 0) {
-		return HttpResponse::Error(400, u"Invalid chat_id format"_q);
+	const auto peer = session->data().peerLoaded(PeerId(rawId));
+	if (!peer) {
+		return HttpResponse::Error(404, u"not_found"_q, u"Chat not found"_q);
 	}
 
-	const auto replyToVal = req.body["reply_to"].toVariant().toLongLong();
+	const auto replyToVal = req.body.value(u"reply_to"_q).toVariant().toLongLong();
 
-	const auto history = session->data().history(PeerId(rawId));
+	const auto history = session->data().history(peer);
 	auto message = Api::MessageToSend(Api::SendAction(history));
 	message.textWithTags = { text, {} };
 	if (replyToVal != 0) {
@@ -469,67 +577,103 @@ HttpResponse Bridge::handleSendMessage(const HttpRequest &req, const QString &ch
 	session->api().sendMessage(std::move(message));
 
 	QJsonObject res;
-	res["status"] = "ok";
-	res["chat_id"] = chatIdStr;
-	res["sent"] = true;
+	res[u"status"_q] = u"ok"_q;
+	res[u"chat_id"_q] = chatIdStr;
+	res[u"sent"_q] = true;
 	return HttpResponse::Json(200, res);
 }
 
 HttpResponse Bridge::handleMarkRead(const HttpRequest &req, const QString &chatIdStr) {
-	const auto session = _session ? _session : Core::App().activeAccount().maybeSession();
+	const auto session = activeSession();
 	if (!session) {
-		return HttpResponse::Error(503, u"Client not logged in"_q);
+		return HttpResponse::Error(
+			403,
+			u"account_inactive"_q,
+			u"Client not logged in"_q);
 	}
 
-	bool ok = false;
-	const auto rawId = chatIdStr.toULongLong(&ok);
-	if (!ok || rawId == 0) {
-		return HttpResponse::Error(400, u"Invalid chat_id format"_q);
+	uint64 rawId = 0;
+	const auto accessErr = checkChatAccess(
+		req.principal,
+		chatIdStr,
+		AgentBridge::ChatPermission::ChatsMarkRead,
+		rawId);
+	if (accessErr.status != 200) {
+		return accessErr;
 	}
 
-	const auto history = session->data().history(PeerId(rawId));
+	const auto peer = session->data().peerLoaded(PeerId(rawId));
+	if (!peer) {
+		return HttpResponse::Error(404, u"not_found"_q, u"Chat not found"_q);
+	}
+
+	const auto history = session->data().history(peer);
 	session->data().histories().readInbox(history);
 
 	QJsonObject res;
-	res["status"] = "ok";
-	res["chat_id"] = chatIdStr;
-	res["marked_read"] = true;
+	res[u"status"_q] = u"ok"_q;
+	res[u"chat_id"_q] = chatIdStr;
+	res[u"marked_read"_q] = true;
 	return HttpResponse::Json(200, res);
 }
 
 HttpResponse Bridge::handleSendTyping(const HttpRequest &req, const QString &chatIdStr) {
-	const auto session = _session ? _session : Core::App().activeAccount().maybeSession();
+	const auto session = activeSession();
 	if (!session) {
-		return HttpResponse::Error(503, u"Client not logged in"_q);
+		return HttpResponse::Error(
+			403,
+			u"account_inactive"_q,
+			u"Client not logged in"_q);
 	}
 
-	bool ok = false;
-	const auto rawId = chatIdStr.toULongLong(&ok);
-	if (!ok || rawId == 0) {
-		return HttpResponse::Error(400, u"Invalid chat_id format"_q);
+	uint64 rawId = 0;
+	const auto accessErr = checkChatAccess(
+		req.principal,
+		chatIdStr,
+		AgentBridge::ChatPermission::PresenceTyping,
+		rawId);
+	if (accessErr.status != 200) {
+		return accessErr;
 	}
 
-	const auto history = session->data().history(PeerId(rawId));
+	const auto peer = session->data().peerLoaded(PeerId(rawId));
+	if (!peer) {
+		return HttpResponse::Error(404, u"not_found"_q, u"Chat not found"_q);
+	}
+
+	const auto history = session->data().history(peer);
 	session->sendProgressManager().update(history, Api::SendProgressType::Typing);
 
 	QJsonObject res;
-	res["status"] = "ok";
-	res["chat_id"] = chatIdStr;
-	res["action"] = "typing";
+	res[u"status"_q] = u"ok"_q;
+	res[u"chat_id"_q] = chatIdStr;
+	res[u"action"_q] = u"typing"_q;
 	return HttpResponse::Json(200, res);
 }
 
 HttpResponse Bridge::handleOpenChat(const HttpRequest &req) {
-	const auto session = _session ? _session : Core::App().activeAccount().maybeSession();
+	const auto session = activeSession();
 	if (!session) {
-		return HttpResponse::Error(503, u"Client not logged in"_q);
+		return HttpResponse::Error(
+			403,
+			u"account_inactive"_q,
+			u"Client not logged in"_q);
 	}
 
-	const auto chatIdStr = req.body["chat_id"].toVariant().toString().trimmed();
-	bool ok = false;
-	const auto rawId = chatIdStr.toULongLong(&ok);
-	if (!ok || rawId == 0) {
-		return HttpResponse::Error(400, u"Missing or invalid 'chat_id' in body"_q);
+	const auto chatIdStr = req.body.value(u"chat_id"_q).toVariant().toString().trimmed();
+	uint64 rawId = 0;
+	const auto accessErr = checkChatAccess(
+		req.principal,
+		chatIdStr,
+		AgentBridge::ChatPermission::UiOpen,
+		rawId);
+	if (accessErr.status != 200) {
+		return accessErr;
+	}
+
+	const auto peer = session->data().peerLoaded(PeerId(rawId));
+	if (!peer) {
+		return HttpResponse::Error(404, u"not_found"_q, u"Chat not found"_q);
 	}
 
 	if (const auto window = Core::App().activeWindow()) {
@@ -540,9 +684,9 @@ HttpResponse Bridge::handleOpenChat(const HttpRequest &req) {
 	}
 
 	QJsonObject res;
-	res["status"] = "ok";
-	res["chat_id"] = chatIdStr;
-	res["opened"] = true;
+	res[u"status"_q] = u"ok"_q;
+	res[u"chat_id"_q] = chatIdStr;
+	res[u"opened"_q] = true;
 	return HttpResponse::Json(200, res);
 }
 

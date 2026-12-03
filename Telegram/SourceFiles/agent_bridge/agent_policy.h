@@ -7,10 +7,14 @@ https://github.com/W1ckeddamn/WickedGram/blob/dev/LEGAL
 */
 #pragma once
 
+#include "base/basic_types.h"
 #include "base/expected.h"
 
-#include <QString>
-#include <QHash>
+#include <QtCore/QJsonObject>
+#include <QtCore/QSet>
+#include <QtCore/QString>
+#include <QtCore/QStringList>
+#include <optional>
 #include <vector>
 
 namespace AgentBridge {
@@ -42,6 +46,12 @@ enum class ChatPermission {
 	UiOpen,           // Open chat in UI
 };
 
+[[nodiscard]] QString HashToken(const QString &token);
+[[nodiscard]] QString GenerateToken();
+[[nodiscard]] QString PermissionToString(ChatPermission permission);
+[[nodiscard]] std::optional<ChatPermission> PermissionFromString(
+	const QString &value);
+
 // Profile configuration for a single connection
 struct Profile {
 	QString id;
@@ -51,7 +61,7 @@ struct Profile {
 	bool enabled = false;
 	
 	struct ChatAccess {
-		uint64 peerId;
+		uint64 peerId = 0;
 		QSet<ChatPermission> permissions;
 	};
 	std::vector<ChatAccess> allowedChats;
@@ -69,6 +79,8 @@ enum class PolicyError {
 	ChatNotFound,  // Also used for forbidden chats (no info leak)
 };
 
+[[nodiscard]] QString PolicyErrorCode(PolicyError error);
+
 // Policy manages profiles and authorization decisions
 class Policy final {
 public:
@@ -77,7 +89,15 @@ public:
 	// Resolve bearer token to Principal
 	[[nodiscard]] base::expected<Principal, PolicyError> resolvePrincipal(
 		const QString &tokenHash) const;
+	[[nodiscard]] base::expected<Principal, PolicyError> resolvePrincipal(
+		const QString &tokenHash,
+		const QString &activeAccountId) const;
 	
+	// Check if principal has an allowed entry for chat (used to avoid leaking unknown chats)
+	[[nodiscard]] bool hasChatAccess(
+		const Principal &principal,
+		uint64 peerId) const;
+
 	// Check if principal has permission for chat
 	[[nodiscard]] bool authorize(
 		const Principal &principal,
@@ -88,12 +108,18 @@ public:
 	[[nodiscard]] const std::vector<Profile> &profiles() const {
 		return _profiles;
 	}
+	[[nodiscard]] const Profile *profileById(const QString &profileId) const;
 	
 	// Profile management
 	void addProfile(Profile profile);
 	void updateProfile(const QString &profileId, Profile profile);
 	void removeProfile(const QString &profileId);
 	void rotateToken(const QString &profileId, const QString &newTokenHash);
+	void clear();
+
+	// JSON serialization
+	[[nodiscard]] QJsonObject toJson() const;
+	[[nodiscard]] bool fromJson(const QJsonObject &obj);
 	
 	// Configuration persistence
 	[[nodiscard]] bool loadFromSettings();

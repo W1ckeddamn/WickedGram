@@ -15,6 +15,8 @@ PRIVATE
     desktop-app::external_qt
     desktop-app::external_ranges
     desktop-app::lib_base
+    desktop-app::lib_crl
+    desktop-app::lib_rpl
 )
 set_target_properties(test_agent_bridge_policy PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
@@ -39,6 +41,8 @@ PRIVATE
     desktop-app::external_qt
     desktop-app::external_ranges
     desktop-app::lib_base
+    desktop-app::lib_crl
+    desktop-app::lib_rpl
 )
 set_target_properties(test_agent_bridge_http PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}

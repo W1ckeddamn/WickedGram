@@ -1315,7 +1315,7 @@ void BuildExportSection(SectionBuilder &builder) {
 
 	builder.addButton({
 		.id = u"advanced/agent_bridge"_q,
-		.title = rpl::single(u"WickedGram AI Agent Bridge"_q),
+		.title = tr::lng_agent_bridge_title(),
 		.icon = { &st::menuIconBotCommands },
 		.onClick = [=] {
 			controller->show(Box(Agent::BridgeBox));

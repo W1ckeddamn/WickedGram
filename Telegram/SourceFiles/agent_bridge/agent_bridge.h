@@ -4,9 +4,11 @@ an open-source fork of Telegram Desktop.
 */
 #pragma once
 
+#include "agent_bridge/agent_policy.h"
 #include "agent_bridge/agent_server.h"
 #include "agent_bridge/agent_settings.h"
 
+#include <QtCore/QHash>
 #include <rpl/lifetime.h>
 #include <memory>
 
@@ -31,12 +33,19 @@ public:
 
 	[[nodiscard]] bool isRunning() const;
 	[[nodiscard]] uint16 port() const;
-	[[nodiscard]] QString token() const;
 
 	void setSession(Main::Session *session);
 
 private:
+	[[nodiscard]] Main::Session *activeSession() const;
+	[[nodiscard]] QString activeAccountId() const;
+
 	HttpResponse handleRequest(const HttpRequest &req);
+	HttpResponse checkChatAccess(
+		const AgentBridge::Principal &principal,
+		const QString &chatIdStr,
+		AgentBridge::ChatPermission permission,
+		uint64 &outPeerId) const;
 
 	HttpResponse handleStatus(const HttpRequest &req);
 	HttpResponse handleGetChats(const HttpRequest &req);
@@ -49,9 +58,12 @@ private:
 
 	void onNewItemAdded(not_null<HistoryItem*> item);
 	void updateServerState();
+	void syncSseWithPolicy();
 
 	std::unique_ptr<Server> _server;
 	Main::Session *_session = nullptr;
+	QHash<QString, QString> _lastProfileTokenHashes;
+	uint16 _activePort = 0;
 
 	rpl::lifetime _sessionLifetime;
 	rpl::lifetime _lifetime;
