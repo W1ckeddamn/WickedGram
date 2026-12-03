@@ -6,6 +6,7 @@ an open-source fork of Telegram Desktop.
 
 #include "api/api_agent_downloads.h"
 #include "api/api_agent_history.h"
+#include "api/api_agent_uploads.h"
 #include "core/application.h"
 #include "settings.h"
 #include "main/main_domain.h"
@@ -157,6 +158,8 @@ Bridge::Bridge() {
 	}
 	_fileStaging.setBaseDir(cWorkingDir() + u"tdata/wickedgram_agent/staging"_q);
 	_fileStaging.cleanupOnStartup();
+	_journal.setFilePath(cWorkingDir() + u"tdata/wickedgram_agent/operations.json"_q);
+	_journal.load();
 
 	_server = std::make_unique<Server>(
 		[=](const HttpRequest &req) {
@@ -184,6 +187,7 @@ Bridge::Bridge() {
 	QObject::connect(&_operationSweepTimer, &QTimer::timeout, [=] {
 		_operations.checkTimeouts();
 		_operations.pruneExpired();
+		_journal.pruneExpired();
 		_fileStaging.pruneExpired();
 	});
 	_operationSweepTimer.start();
@@ -257,6 +261,7 @@ void Bridge::syncStateWithPolicy() {
 				_server->disconnectProfile(it.key());
 			}
 			_operations.onProfileRevoked(it.key());
+			_journal.onProfileRevoked(it.key());
 			_fileStaging.revokeProfile(it.key());
 		}
 	}
@@ -386,6 +391,11 @@ HttpResponse Bridge::handleRequest(const HttpRequest &req) {
 			return HttpResponse::Error(405, u"Method Not Allowed: use POST"_q);
 		}
 		return handleDownloadFile(req);
+	} else if (req.path == u"/api/v2/files/send"_q) {
+		if (req.method != u"POST"_q) {
+			return HttpResponse::Error(405, u"Method Not Allowed: use POST"_q);
+		}
+		return handleSendFile(req);
 	} else if (req.path == u"/api/chats"_q) {
 		if (req.method != u"GET"_q) {
 			return HttpResponse::Error(405, u"Method Not Allowed: use GET"_q);
@@ -505,7 +515,7 @@ HttpResponse Bridge::handleCapabilities(const HttpRequest &req) {
 	features[u"cloud_history"_q] = true;
 	features[u"cloud_search"_q] = true;
 	features[u"files_download"_q] = true;
-	features[u"files_send"_q] = false;
+	features[u"files_send"_q] = true;
 
 	QJsonObject limits;
 	limits[u"page_messages_max"_q] = 100;
@@ -855,15 +865,285 @@ HttpResponse Bridge::handleDownloadFile(const HttpRequest &req) {
 	return HttpResponse::Json(202, res);
 }
 
+HttpResponse Bridge::handleSendFile(const HttpRequest &req) {
+	const auto session = activeSession();
+	if (!session) {
+		return HttpResponse::Error(
+			403,
+			u"account_inactive"_q,
+			u"Client not logged in"_q);
+	}
+
+	const auto chatIdStr = req.body.value(u"chat_id"_q).toVariant().toString().trimmed();
+	uint64 rawId = 0;
+	const auto accessErr = checkChatAccess(
+		req.principal,
+		chatIdStr,
+		AgentBridge::ChatPermission::FilesSend,
+		rawId);
+	if (accessErr.status != 200) {
+		return accessErr;
+	}
+
+	const auto kind = req.body.value(u"kind"_q).toString().trimmed();
+	if (kind != u"document"_q && kind != u"photo"_q) {
+		return HttpResponse::Error(
+			400,
+			u"invalid_request"_q,
+			u"kind must be 'document' or 'photo'"_q);
+	}
+
+	const auto sourcePath = req.body.value(u"source_path"_q).toString().trimmed();
+	if (sourcePath.isEmpty()) {
+		return HttpResponse::Error(
+			400,
+			u"invalid_request"_q,
+			u"source_path is required"_q);
+	}
+
+	const auto caption = req.body.value(u"caption"_q).toString();
+	if (caption.size() > 4096) {
+		return HttpResponse::Error(
+			400,
+			u"invalid_request"_q,
+			u"caption exceeds 4096 characters"_q);
+	}
+
+	qint64 replyTo = 0;
+	if (req.body.contains(u"reply_to"_q) && !req.body.value(u"reply_to"_q).isNull()) {
+		bool replyOk = false;
+		replyTo = req.body.value(u"reply_to"_q).toVariant().toLongLong(&replyOk);
+		if (!replyOk || replyTo <= 0) {
+			return HttpResponse::Error(
+				400,
+				u"invalid_request"_q,
+				u"reply_to must be a positive integer"_q);
+		}
+	}
+
+	const auto clientRequestId = req.body.value(u"client_request_id"_q).toString().trimmed();
+	if (!AgentBridge::IsValidUuid(clientRequestId)) {
+		return HttpResponse::Error(
+			400,
+			u"invalid_request"_q,
+			u"client_request_id must be a valid UUID"_q);
+	}
+
+	// Idempotency lookup BEFORE opening or staging source_path
+	const auto requestHash = AgentBridge::CanonicalSendRequestHash(
+		chatIdStr,
+		kind,
+		caption,
+		replyTo,
+		sourcePath);
+	const auto lookup = _journal.lookupOrCheckConflict(
+		req.principal,
+		clientRequestId,
+		requestHash);
+	if (!lookup) {
+		const auto &err = lookup.error();
+		return HttpResponse::Error(
+			err.httpStatus,
+			err.code,
+			err.message,
+			(err.httpStatus == 429) ? 5 : 0);
+	}
+	if (lookup->has_value()) {
+		const auto &existing = **lookup;
+		QJsonObject res;
+		res[u"status"_q] = u"ok"_q;
+		res[u"operation_id"_q] = existing.operationId;
+		res[u"kind"_q] = AgentBridge::OperationKindToString(
+			AgentBridge::OperationKind::FileSend);
+		res[u"state"_q] = AgentBridge::OperationStateToString(existing.state);
+		res[u"idempotent_replay"_q] = true;
+		if (existing.serverMessageId > 0) {
+			res[u"server_message_id"_q] = existing.serverMessageId;
+		}
+		return HttpResponse::Json(202, res);
+	}
+
+	const auto *profile = GlobalSettings().policy().profileById(
+		req.principal.profileId);
+	if (!profile) {
+		return HttpResponse::Error(
+			403,
+			u"profile_disabled"_q,
+			u"Profile not found"_q);
+	}
+
+	const auto staged = _fileStaging.stageUploadSource(
+		req.principal.profileId,
+		sourcePath,
+		profile->uploadRoots);
+	if (!staged) {
+		const auto &err = staged.error();
+		const auto status = (err.code == u"file_too_large"_q)
+			? 413
+			: (err.code == u"staging_full"_q)
+			? 429
+			: 403;
+		return HttpResponse::Error(status, err.code, err.message);
+	}
+
+	if (!_fileStaging.tryAcquireTransferSlot(req.principal.profileId)) {
+		_fileStaging.removeStagedFile(staged->stagedPath);
+		return HttpResponse::Error(
+			429,
+			u"busy"_q,
+			u"Profile concurrent transfer limit (2) reached"_q,
+			1);
+	}
+
+	const auto stagedPath = staged->stagedPath;
+	const auto cancelHook = std::make_shared<Fn<void()>>();
+	const auto slotReleased = std::make_shared<bool>(false);
+	const auto releaseOnce = [this, slotReleased, profileId = req.principal.profileId] {
+		if (!*slotReleased) {
+			*slotReleased = true;
+			_fileStaging.releaseTransferSlot(profileId);
+		}
+	};
+
+	auto created = _operations.create({
+		.principal = req.principal,
+		.kind = AgentBridge::OperationKind::FileSend,
+		.peerId = rawId,
+		.requiredPermission = AgentBridge::ChatPermission::FilesSend,
+		.onCancel = [this, cancelHook, releaseOnce, stagedPath] {
+			if (*cancelHook) {
+				(*cancelHook)();
+			}
+			_fileStaging.removeStagedFile(stagedPath);
+			releaseOnce();
+		},
+	});
+	if (!created) {
+		_fileStaging.removeStagedFile(stagedPath);
+		releaseOnce();
+		return HttpResponse::Error(
+			429,
+			created.error().code,
+			created.error().message,
+			created.error().retryAfterSeconds);
+	}
+
+	const auto opId = *created;
+	const auto nowMs = QDateTime::currentMSecsSinceEpoch();
+	const auto reserved = _journal.reserve({
+		.clientRequestId = clientRequestId,
+		.profileId = req.principal.profileId,
+		.accountId = req.principal.accountId,
+		.peerId = rawId,
+		.requestHash = requestHash,
+		.fileSha256 = staged->sha256,
+		.operationId = opId,
+		.state = AgentBridge::OperationState::Queued,
+		.dispatchPhase = AgentBridge::DispatchPhase::BeforeDispatch,
+		.createdAtMs = nowMs,
+		.updatedAtMs = nowMs,
+	});
+	if (!reserved) {
+		_operations.fail(opId, reserved.error().code, reserved.error().message);
+		_fileStaging.removeStagedFile(stagedPath);
+		releaseOnce();
+		return HttpResponse::Error(
+			reserved.error().httpStatus,
+			reserved.error().code,
+			reserved.error().message);
+	}
+
+	if (!_journal.updateFileSha256AndMarkDispatched(
+			req.principal,
+			clientRequestId,
+			staged->sha256)) {
+		_operations.fail(
+			opId,
+			u"journal_io_error"_q,
+			u"Failed to record pre-dispatch state in journal"_q);
+		_fileStaging.removeStagedFile(stagedPath);
+		releaseOnce();
+		return HttpResponse::Error(
+			500,
+			u"journal_io_error"_q,
+			u"Failed to persist journal before dispatch"_q);
+	}
+
+	_operations.markRunning(opId, AgentBridge::DispatchPhase::Dispatched);
+	const auto principal = req.principal;
+
+	*cancelHook = Api::AgentUploads::SendStagedFile(
+		session,
+		PeerId(rawId),
+		stagedPath,
+		kind,
+		caption,
+		replyTo,
+		[this, opId, principal, clientRequestId, stagedPath, releaseOnce](
+				Api::AgentUploadOutcome outcome) {
+			releaseOnce();
+			_fileStaging.removeStagedFile(stagedPath);
+			if (!outcome.ok) {
+				if (_operations.isActive(opId)) {
+					_operations.fail(
+						opId,
+						outcome.errorCode,
+						outcome.errorMessage);
+				}
+				_journal.recordTerminal(
+					principal,
+					clientRequestId,
+					AgentBridge::OperationState::Failed,
+					0,
+					outcome.errorCode,
+					outcome.errorMessage);
+				return;
+			}
+			AgentBridge::CompleteSendOperation(
+				_operations,
+				_journal,
+				_fileStaging,
+				opId,
+				principal,
+				clientRequestId,
+				stagedPath,
+				outcome.serverMessageId);
+		});
+
+	QJsonObject res;
+	res[u"status"_q] = u"ok"_q;
+	res[u"operation_id"_q] = opId;
+	res[u"kind"_q] = AgentBridge::OperationKindToString(
+		AgentBridge::OperationKind::FileSend);
+	res[u"state"_q] = u"running"_q;
+	return HttpResponse::Json(202, res);
+}
+
 HttpResponse Bridge::handleGetOperation(
 		const HttpRequest &req,
 		const QString &operationId) {
+	const auto &policy = GlobalSettings().policy();
+	const auto currentAccount = activeAccountId();
 	const auto snap = _operations.snapshot(
 		req.principal,
 		operationId,
-		GlobalSettings().policy(),
-		activeAccountId());
+		policy,
+		currentAccount);
 	if (!snap) {
+		if (snap.error() == AgentBridge::OperationLookupError::NotFound) {
+			if (const auto jEntry = _journal.findByOperationId(
+					req.principal,
+					operationId)) {
+				if (policy.authorize(
+						req.principal,
+						jEntry->peerId,
+						AgentBridge::ChatPermission::FilesSend)) {
+					return HttpResponse::Json(
+						200,
+						jEntry->toOperationRecord(true).toJson());
+				}
+			}
+		}
 		return OperationLookupErrorResponse(snap.error());
 	}
 	return HttpResponse::Json(200, snap->toJson());

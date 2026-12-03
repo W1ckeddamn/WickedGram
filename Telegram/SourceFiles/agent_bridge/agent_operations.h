@@ -78,6 +78,7 @@ struct OperationRecord {
 	qint64 updatedAtMs = 0;
 	qint64 completedAtMs = 0;
 	int timeoutMs = 30000;
+	qint64 serverMessageId = 0;
 	QJsonObject result;
 	std::optional<OperationError> error;
 	std::optional<OperationProgress> progress;

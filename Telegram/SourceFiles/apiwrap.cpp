@@ -552,6 +552,7 @@ void ApiWrap::sendMessageFail(
 		not_null<PeerData*> peer,
 		uint64 randomId,
 		FullMsgId itemId) {
+	_fileSendFailed.fire({ itemId, error });
 	const auto show = ShowForPeer(peer);
 	const auto paidStarsPrefix = u"ALLOW_PAYMENT_REQUIRED_"_q;
 	if (show && error == u"PEER_FLOOD"_q) {
@@ -4348,7 +4349,8 @@ void ApiWrap::sendFiles(
 		Ui::PreparedList &&list,
 		SendMediaType type,
 		std::shared_ptr<SendingAlbum> album,
-		SendAction action) {
+		SendAction action,
+		uint64 taskIdOverride) {
 	const auto &ephemeral = _session->ephemeralMessages();
 	if (album && !ephemeral.isEphemeralBotReply(action.replyTo.messageId)) {
 		const auto peer = action.history->peer;
@@ -4402,7 +4404,7 @@ void ApiWrap::sendFiles(
 			.animationJob = file.animationJob,
 			.animationAsGif = animationAsGif,
 			.archive = file.archive,
-			.idOverride = 0,
+			.idOverride = (list.files.size() == 1) ? taskIdOverride : 0,
 			.displayName = file.displayName,
 		}));
 	}
@@ -4414,6 +4416,18 @@ void ApiWrap::sendFiles(
 		}
 	}
 	_fileLoader->addTasks(std::move(tasks));
+}
+
+void ApiWrap::notifyFileSendBound(uint64 taskId, FullMsgId localId) {
+	_fileSendBound.fire({ taskId, localId });
+}
+
+rpl::producer<ApiWrap::FileSendBound> ApiWrap::fileSendBound() const {
+	return _fileSendBound.events();
+}
+
+rpl::producer<ApiWrap::FileSendFailed> ApiWrap::fileSendFailed() const {
+	return _fileSendFailed.events();
 }
 
 void ApiWrap::sendFile(

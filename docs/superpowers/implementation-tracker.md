@@ -8,7 +8,7 @@
 | # | Plan | Status | Priority | Current Stage |
 |---|------|--------|----------|---------------|
 | 1 | Agent MCP | ✅ **COMPLETE** | - | Verified, 53 tests passing |
-| 2 | Agent Platform v2 | 🔄 **IN PROGRESS** | P0 | Stages 1–4 implemented (awaiting native/CI build; Stages 5–6 remaining) |
+| 2 | Agent Platform v2 | 🔄 **IN PROGRESS** | P0 | Stages 1–5 implemented (awaiting native/CI build; Stage 6 MCP remaining) |
 | 3 | Client Improvements | 📋 **PLANNED** | - | Meta-plan coordination |
 | 4 | Streamer Coverage (A) | 📋 **PLANNED** | - | Awaiting Stage 0 completion |
 | 5 | Vault Browser (B) | 📋 **PLANNED** | - | Awaiting Stage 0 completion |

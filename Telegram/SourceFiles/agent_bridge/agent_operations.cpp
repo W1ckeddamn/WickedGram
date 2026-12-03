@@ -80,6 +80,9 @@ QJsonObject OperationRecord::toJson() const {
 	if (resultExpired) {
 		obj[u"result_expired"_q] = true;
 	}
+	if (serverMessageId > 0) {
+		obj[u"server_message_id"_q] = serverMessageId;
+	}
 	if (state == OperationState::Succeeded && !resultExpired) {
 		obj[u"result"_q] = result;
 	}

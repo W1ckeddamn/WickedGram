@@ -376,7 +376,20 @@ public:
 		Ui::PreparedList &&list,
 		SendMediaType type,
 		std::shared_ptr<SendingAlbum> album,
-		SendAction action);
+		SendAction action,
+		uint64 taskIdOverride = 0);
+
+	struct FileSendBound {
+		uint64 taskId = 0;
+		FullMsgId localId;
+	};
+	struct FileSendFailed {
+		FullMsgId localId;
+		QString error;
+	};
+	void notifyFileSendBound(uint64 taskId, FullMsgId localId);
+	[[nodiscard]] rpl::producer<FileSendBound> fileSendBound() const;
+	[[nodiscard]] rpl::producer<FileSendFailed> fileSendFailed() const;
 	void sendFile(
 		const QByteArray &fileContent,
 		SendMediaType type,
@@ -878,5 +891,8 @@ private:
 
 	base::flat_map<FullMsgId, QString> _unlikelyMessageLinks;
 	base::flat_map<FullStoryId, QString> _unlikelyStoryLinks;
+
+	rpl::event_stream<FileSendBound> _fileSendBound;
+	rpl::event_stream<FileSendFailed> _fileSendFailed;
 
 };

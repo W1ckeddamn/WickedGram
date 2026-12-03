@@ -7,6 +7,7 @@ https://github.com/Wickeddamn/WickedGram/blob/dev/LEGAL
 */
 #pragma once
 
+#include "agent_bridge/agent_operation_journal.h"
 #include "agent_bridge/agent_operations.h"
 #include "agent_bridge/agent_policy.h"
 #include "base/basic_types.h"
@@ -28,6 +29,8 @@ struct DownloadMediaCheck {
 [[nodiscard]] base::expected<void, Storage::AgentFileError> ValidateDownloadMedia(
 	const DownloadMediaCheck &info);
 
+[[nodiscard]] bool IsValidUuid(const QString &value);
+
 bool FinalizeDownloadPart(
 	OperationManager &operations,
 	Storage::AgentFileStaging &staging,
@@ -38,5 +41,15 @@ bool FinalizeDownloadPart(
 	const QString &fileName,
 	const QString &mimeType,
 	qint64 expectedSize);
+
+bool CompleteSendOperation(
+	OperationManager &operations,
+	OperationJournal &journal,
+	Storage::AgentFileStaging &staging,
+	const QString &operationId,
+	const Principal &principal,
+	const QString &clientRequestId,
+	const QString &stagedPath,
+	qint64 serverMessageId);
 
 } // namespace AgentBridge

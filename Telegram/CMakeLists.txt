@@ -128,6 +128,8 @@ PRIVATE
     agent_bridge/agent_bridge_box.h
     agent_bridge/agent_files.cpp
     agent_bridge/agent_files.h
+    agent_bridge/agent_operation_journal.cpp
+    agent_bridge/agent_operation_journal.h
     agent_bridge/agent_operations.cpp
     agent_bridge/agent_operations.h
     agent_bridge/agent_policy.cpp
@@ -145,6 +147,8 @@ PRIVATE
     api/api_agent_history.h
     api/api_agent_downloads.cpp
     api/api_agent_downloads.h
+    api/api_agent_uploads.cpp
+    api/api_agent_uploads.h
     api/api_authorizations.cpp
     api/api_authorizations.h
     api/api_blocked_peers.cpp

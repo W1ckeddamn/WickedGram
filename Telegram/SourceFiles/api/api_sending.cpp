@@ -1382,6 +1382,9 @@ void SendConfirmedFile(
 		std::min(
 			history->peer->starsPerMessageChecked(),
 			file->to.options.starsApproved));
+	if (file->id != 0) {
+		session->api().notifyFileSendBound(file->id, local.newId);
+	}
 	session->uploader().upload(local.newId, file);
 	session->api().sendAction(local.action);
 	AddConfirmedLocalPlaceholder(local);

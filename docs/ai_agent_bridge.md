@@ -105,6 +105,9 @@ flowchart LR
 ### `POST /api/v2/files/download`
 Создаёт асинхронную операцию скачивания вложения (`202` + `operation_id`). Тело: `{ "chat_id": "...", "message_id": 4051, "media_kind": "document" | "photo" }`. Требует `history.read` + `attachments.read`. Лимиты: до 50 MiB на файл, до 500 MiB staging на профиль, до 2 одновременных передач на профиль, TTL артефакта 24 часа. Защищённый и view-once контент отклоняется (`protected_content`).
 
+### `POST /api/v2/files/send`
+Создаёт асинхронную операцию отправки файла (`202` + `operation_id`). Тело: `{ "chat_id": "...", "source_path": "...", "kind": "document" | "photo", "caption": "...", "reply_to": 4051?, "client_request_id": "<uuid>" }`. Требует `messages.send` + `files.send` и `source_path` внутри выбранных в GUI папок отправки. Повтор того же `client_request_id` с тем же JSON возвращает исходную запись без повторной отправки; другой JSON с тем же UUID возвращает `409 conflict`. Журнал `tdata/wickedgram_agent/operations.json` хранит только хеши/идентификаторы на срок 24 часа (до 10 000 записей). `succeeded` возвращается только после получения `server_message_id` от Telegram.
+
 ---
 
 ### `GET /api/chats`
