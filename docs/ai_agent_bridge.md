@@ -307,3 +307,17 @@ def send_telegram_message(chat_id: str, text: str):
 
 print(send_telegram_message("987654321", "Processed by AI model!"))
 ```
+
+---
+
+## 6. Agent Platform v2 (асинхронные операции, облачная история, файлы и MCP)
+
+В версии v2 нативный мост переходит на профили доступа (PBKDF2/HMAC-SHA256 токены в `tdata/wickedgram_agent.json` с автомиграцией legacy v1 и локальным экспортом клиентского конфига в `tdata/wickedgram_agent.local.json`), строгую проверку HTTP-заголовков (`Authorization: Bearer` без query-параметров и cross-origin запросов) и модель асинхронных операций (`202 Accepted`):
+
+- `GET /api/v2/capabilities` — активный профиль, доступные фичи (`cloud_history`, `cloud_search`, `file_download`, `file_send`), числовые лимиты. Старые мосты v1 отвечают `404`.
+- `POST /api/v2/history` / `POST /api/v2/search` — постраничная загрузка и поиск по облачной истории Telegram через MTProto с 24-часовым HMAC-курсором (`8` операций на профиль / `32` всего; перегрузка возвращает `429 busy`).
+- `GET /api/v2/operations/{id}` / `POST /api/v2/operations/{id}/cancel` — опрос состояния (`queued`, `running`, `succeeded`, `failed`, `cancelled`) и отмена.
+- `POST /api/v2/files/download` — скачивание вложений (до 50 МБ / 500 МБ квоты на профиль, TTL 24 часа) в изолированный staging-каталог внутри `tdata/wickedgram_agent/downloads/`.
+- `POST /api/v2/files/send` — отправка локальных файлов только из разрешённых корней профиля (без симлинков/reparse-point и спецфайлов) с обязательным UUID `client_request_id` и журналом идемпотентности (`operations.json`, TTL 24 часа, `409 conflict` при несовпадении параметров).
+
+MCP-сервер (`tools/agent_mcp/server.py`) при запуске проверяет `/api/v2/capabilities`: на мосте v2 открываются инструменты `get_cloud_history`, `search_cloud_messages`, `download_attachment`, `send_file`, `get_operation` и `cancel_operation`, а на старом мосте v1 они скрываются без скрытого отката на локальный кэш. В режиме `WICKEDGRAM_READ_ONLY=true` разрешаются чтение/поиск/скачивание/отмена, но скрываются и блокируются `send_file` и остальные мутирующие операции.

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "wickedgram": {
+      "command": "D:\\WickedGram\\tools\\agent_mcp\\.venv\\Scripts\\python.exe",
+      "args": ["D:\\WickedGram\\tools\\agent_mcp\\server.py"],
+      "env": {
+        "WICKEDGRAM_CONFIG": "D:\\WickedGram-dev\\tdata\\wickedgram_agent.local.json",
+        "WICKEDGRAM_READ_ONLY": "false"
+      }
+    }
+  }
+}
