@@ -126,6 +126,8 @@ PRIVATE
     agent_bridge/agent_bridge.h
     agent_bridge/agent_bridge_box.cpp
     agent_bridge/agent_bridge_box.h
+    agent_bridge/agent_files.cpp
+    agent_bridge/agent_files.h
     agent_bridge/agent_operations.cpp
     agent_bridge/agent_operations.h
     agent_bridge/agent_policy.cpp
@@ -141,6 +143,8 @@ PRIVATE
     api/api_attached_stickers.h
     api/api_agent_history.cpp
     api/api_agent_history.h
+    api/api_agent_downloads.cpp
+    api/api_agent_downloads.h
     api/api_authorizations.cpp
     api/api_authorizations.h
     api/api_blocked_peers.cpp
@@ -2039,6 +2043,8 @@ PRIVATE
     storage/serialize_peer.h
     storage/storage_account.cpp
     storage/storage_account.h
+    storage/storage_agent_files.cpp
+    storage/storage_agent_files.h
     storage/storage_cloud_blob.cpp
     storage/storage_cloud_blob.h
     storage/storage_domain.cpp

@@ -102,6 +102,9 @@ flowchart LR
 ### `POST /api/v2/search`
 Создаёт асинхронную операцию облачного поиска внутри одного разрешённого чата (`202` + `operation_id`). Тело: `{ "chat_id": "...", "query": "...", "limit": 50, "cursor": "..."? }`. Требует `history.read` + `messages.search`. Подписанный HMAC-курсор привязан к профилю, аккаунту, чату, типу запроса и поисковой строке (TTL 24 часа).
 
+### `POST /api/v2/files/download`
+Создаёт асинхронную операцию скачивания вложения (`202` + `operation_id`). Тело: `{ "chat_id": "...", "message_id": 4051, "media_kind": "document" | "photo" }`. Требует `history.read` + `attachments.read`. Лимиты: до 50 MiB на файл, до 500 MiB staging на профиль, до 2 одновременных передач на профиль, TTL артефакта 24 часа. Защищённый и view-once контент отклоняется (`protected_content`).
+
 ---
 
 ### `GET /api/chats`

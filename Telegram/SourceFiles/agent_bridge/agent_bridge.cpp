@@ -4,6 +4,7 @@ an open-source fork of Telegram Desktop.
 */
 #include "agent_bridge/agent_bridge.h"
 
+#include "api/api_agent_downloads.h"
 #include "api/api_agent_history.h"
 #include "core/application.h"
 #include "settings.h"
@@ -154,6 +155,8 @@ Bridge::Bridge() {
 	if (GlobalSettings().configPath() != configPath) {
 		GlobalSettings().setConfigPath(configPath);
 	}
+	_fileStaging.setBaseDir(cWorkingDir() + u"tdata/wickedgram_agent/staging"_q);
+	_fileStaging.cleanupOnStartup();
 
 	_server = std::make_unique<Server>(
 		[=](const HttpRequest &req) {
@@ -181,6 +184,7 @@ Bridge::Bridge() {
 	QObject::connect(&_operationSweepTimer, &QTimer::timeout, [=] {
 		_operations.checkTimeouts();
 		_operations.pruneExpired();
+		_fileStaging.pruneExpired();
 	});
 	_operationSweepTimer.start();
 
@@ -253,6 +257,7 @@ void Bridge::syncStateWithPolicy() {
 				_server->disconnectProfile(it.key());
 			}
 			_operations.onProfileRevoked(it.key());
+			_fileStaging.revokeProfile(it.key());
 		}
 	}
 	_lastProfileTokenHashes = std::move(currentHashes);
@@ -376,6 +381,11 @@ HttpResponse Bridge::handleRequest(const HttpRequest &req) {
 			return HttpResponse::Error(405, u"Method Not Allowed: use POST"_q);
 		}
 		return handleCloudPageRequest(req, true);
+	} else if (req.path == u"/api/v2/files/download"_q) {
+		if (req.method != u"POST"_q) {
+			return HttpResponse::Error(405, u"Method Not Allowed: use POST"_q);
+		}
+		return handleDownloadFile(req);
 	} else if (req.path == u"/api/chats"_q) {
 		if (req.method != u"GET"_q) {
 			return HttpResponse::Error(405, u"Method Not Allowed: use GET"_q);
@@ -494,7 +504,7 @@ HttpResponse Bridge::handleCapabilities(const HttpRequest &req) {
 	features[u"operations"_q] = true;
 	features[u"cloud_history"_q] = true;
 	features[u"cloud_search"_q] = true;
-	features[u"files_download"_q] = false;
+	features[u"files_download"_q] = true;
 	features[u"files_send"_q] = false;
 
 	QJsonObject limits;
@@ -686,6 +696,161 @@ HttpResponse Bridge::handleCloudPageRequest(
 	res[u"status"_q] = u"ok"_q;
 	res[u"operation_id"_q] = opId;
 	res[u"kind"_q] = AgentBridge::OperationKindToString(opKind);
+	res[u"state"_q] = u"running"_q;
+	return HttpResponse::Json(202, res);
+}
+
+HttpResponse Bridge::handleDownloadFile(const HttpRequest &req) {
+	const auto session = activeSession();
+	if (!session) {
+		return HttpResponse::Error(
+			403,
+			u"account_inactive"_q,
+			u"Client not logged in"_q);
+	}
+
+	const auto chatIdStr = req.body.value(u"chat_id"_q).toVariant().toString().trimmed();
+	uint64 rawId = 0;
+	const auto accessErr = checkChatAccess(
+		req.principal,
+		chatIdStr,
+		AgentBridge::ChatPermission::AttachmentsRead,
+		rawId);
+	if (accessErr.status != 200) {
+		return accessErr;
+	}
+
+	bool msgOk = false;
+	const auto messageId = req.body.value(u"message_id"_q).toVariant().toLongLong(&msgOk);
+	if (!msgOk || messageId <= 0) {
+		return HttpResponse::Error(
+			400,
+			u"invalid_request"_q,
+			u"message_id must be a positive integer"_q);
+	}
+
+	const auto mediaKind = req.body.value(u"media_kind"_q).toString().trimmed();
+	if (mediaKind != u"document"_q && mediaKind != u"photo"_q) {
+		return HttpResponse::Error(
+			400,
+			u"invalid_request"_q,
+			u"media_kind must be 'document' or 'photo'"_q);
+	}
+
+	if (!_fileStaging.tryAcquireTransferSlot(req.principal.profileId)) {
+		return HttpResponse::Error(
+			429,
+			u"busy"_q,
+			u"Profile concurrent transfer limit (2) reached"_q,
+			1);
+	}
+
+	const auto partRes = _fileStaging.allocatePartFile(req.principal.profileId);
+	if (!partRes) {
+		_fileStaging.releaseTransferSlot(req.principal.profileId);
+		return HttpResponse::Error(
+			500,
+			partRes.error().code,
+			partRes.error().message);
+	}
+	const auto partPath = *partRes;
+	const auto cancelHook = std::make_shared<Fn<void()>>();
+	const auto slotReleased = std::make_shared<bool>(false);
+	const auto releaseOnce = [this, slotReleased, profileId = req.principal.profileId] {
+		if (!*slotReleased) {
+			*slotReleased = true;
+			_fileStaging.releaseTransferSlot(profileId);
+		}
+	};
+
+	auto created = _operations.create({
+		.principal = req.principal,
+		.kind = AgentBridge::OperationKind::FileDownload,
+		.peerId = rawId,
+		.requiredPermission = AgentBridge::ChatPermission::AttachmentsRead,
+		.onCancel = [this, cancelHook, releaseOnce, partPath] {
+			if (*cancelHook) {
+				(*cancelHook)();
+			}
+			_fileStaging.removePartFile(partPath);
+			releaseOnce();
+		},
+	});
+	if (!created) {
+		_fileStaging.removePartFile(partPath);
+		releaseOnce();
+		return HttpResponse::Error(
+			429,
+			created.error().code,
+			created.error().message,
+			created.error().retryAfterSeconds);
+	}
+
+	const auto opId = *created;
+	const auto principal = req.principal;
+	_operations.markRunning(opId, AgentBridge::DispatchPhase::Dispatched);
+
+	*cancelHook = Api::AgentDownloads::DownloadAttachment(
+		session,
+		PeerId(rawId),
+		messageId,
+		mediaKind,
+		partPath,
+		[this, opId](qint64 processed, qint64 total) {
+			_operations.updateProgress(opId, processed, total);
+		},
+		[this, opId, principal, rawId, partPath, releaseOnce](
+				Api::AgentDownloadOutcome outcome) {
+			releaseOnce();
+			if (!_operations.isActive(opId)) {
+				_fileStaging.removePartFile(partPath);
+				return;
+			}
+			if (activeAccountId() != principal.accountId) {
+				_fileStaging.removePartFile(partPath);
+				_operations.fail(
+					opId,
+					u"account_inactive"_q,
+					u"Bound account is no longer active"_q);
+				return;
+			}
+			if (!GlobalSettings().policy().authorize(
+					principal,
+					rawId,
+					AgentBridge::ChatPermission::AttachmentsRead)) {
+				_fileStaging.removePartFile(partPath);
+				_operations.fail(
+					opId,
+					u"permission_denied"_q,
+					u"Attachment access revoked before completion"_q);
+				return;
+			}
+			if (!outcome.ok) {
+				_fileStaging.removePartFile(partPath);
+				_operations.fail(
+					opId,
+					outcome.errorCode,
+					outcome.errorMessage,
+					outcome.retryAfterSeconds);
+				return;
+			}
+			AgentBridge::FinalizeDownloadPart(
+				_operations,
+				_fileStaging,
+				opId,
+				principal,
+				rawId,
+				partPath,
+				outcome.fileName,
+				outcome.mimeType,
+				outcome.expectedSize);
+		});
+
+	QJsonObject res;
+	res[u"status"_q] = u"ok"_q;
+	res[u"operation_id"_q] = opId;
+	res[u"kind"_q] = AgentBridge::OperationKindToString(
+		AgentBridge::OperationKind::FileDownload);
 	res[u"state"_q] = u"running"_q;
 	return HttpResponse::Json(202, res);
 }
